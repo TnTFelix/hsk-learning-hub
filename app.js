@@ -3695,7 +3695,7 @@ const HSK_EXTRA_VOCAB = {
 
   const STATE_KEY = 'hsk_hub_state_v1';
   const API_CONFIG_KEY = 'hsk_hub_api_config_v1';
-  const DEFAULT_PROXY_URL = '';
+  const DEFAULT_PROXY_URL = 'https://hsk-gemini-proxy.ngcthnh-trn1628.workers.dev';
   const DAY_MS = 86400000;
 
   // --------------------------------------------------------------------------
