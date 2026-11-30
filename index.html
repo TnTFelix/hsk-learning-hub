@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#dc2626" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="HSK Hub" />
+  <title>HSK Learning &amp; Practice Hub (HSK 1–6)</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23dc2626'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='sans-serif' font-size='36' font-weight='700'%3E%E6%B1%89%3C/text%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap"
+    rel="stylesheet"
+  />
+  <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.5/dist/hanzi-writer.min.js" defer></script>
+  <link rel="stylesheet" href="style.css" />
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <span class="brand-mark" lang="zh-CN" aria-hidden="true">汉</span>
+        <div class="brand-text">
+          <h1 class="brand-title">HSK Learning &amp; Practice Hub</h1>
+          <p class="brand-subtitle">Lộ trình HSK 1–6 · SRS · Viết nét · Thi thử AI</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <button
+          type="button"
+          id="btn-toggle-pinyin"
+          class="btn btn-outline btn-sm"
+          title="Ẩn hoặc hiện phiên âm Pinyin trên nội dung học"
+          aria-pressed="true"
+        >
+          Ẩn/Hiện Pinyin
+        </button>
+        <button
+          type="button"
+          id="btn-toggle-meaning"
+          class="btn btn-outline btn-sm"
+          title="Ẩn hoặc hiện nghĩa tiếng Việt trên nội dung học"
+          aria-pressed="true"
+        >
+          Ẩn/Hiện Nghĩa
+        </button>
+        <span id="streak-badge" class="pill-badge streak-badge" title="Chuỗi ngày học liên tiếp">
+          🔥 0 ngày
+        </span>
+        <button
+          type="button"
+          id="btn-export-json"
+          class="btn btn-outline btn-sm"
+          title="Xuất tiến độ học ra tệp JSON"
+        >
+          Xuất JSON
+        </button>
+        <button
+          type="button"
+          id="btn-import-json"
+          class="btn btn-outline btn-sm"
+          title="Nhập tiến độ học từ tệp JSON"
+        >
+          Nhập JSON
+        </button>
+        <input type="file" id="input-import-json" accept=".json" hidden />
+        <button
+          type="button"
+          id="btn-open-api-modal"
+          class="btn btn-outline btn-sm btn-api"
+          title="Cấu hình Gemini API"
+        >
+          <span id="api-status-dot" class="api-dot disconnected" aria-hidden="true"></span>
+          <span>Gemini AI</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container app-main">
+    <section class="dashboard-banner card" aria-label="Bảng điều khiển cấp độ HSK">
+      <div class="dashboard-top">
+        <div class="level-heading">
+          <div class="level-title-row">
+            <h2 id="level-title">HSK 1</h2>
+            <span id="level-band-badge" class="pill-badge band-badge">Sơ cấp (HSK 3.0)</span>
+          </div>
+          <div id="level-switcher" class="level-switcher" role="group" aria-label="Chọn cấp độ HSK">
+            <button type="button" class="level-btn active" data-level="1">HSK 1</button>
+            <button type="button" class="level-btn" data-level="2">HSK 2</button>
+            <button type="button" class="level-btn" data-level="3">HSK 3</button>
+            <button type="button" class="level-btn" data-level="4">HSK 4</button>
+            <button type="button" class="level-btn" data-level="5">HSK 5</button>
+            <button type="button" class="level-btn" data-level="6">HSK 6</button>
+          </div>
+        </div>
+
+        <div class="live-sync-box">
+          <button type="button" id="btn-update-hsk-live" class="btn btn-jade btn-sm">
+            🔄 Cập nhật tài liệu HSK mới
+          </button>
+          <span id="live-updated-at" class="muted-meta">Chưa đồng bộ trực tuyến</span>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Từ vựng đã thuộc</span>
+            <span id="stat-vocab-progress" class="stat-value">0 / 0</span>
+          </div>
+          <div class="progress-track">
+            <div id="bar-vocab-progress" class="progress-fill progress-red" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Ngữ pháp đã nắm</span>
+            <span id="stat-grammar-progress" class="stat-value">0 / 0</span>
+          </div>
+          <div class="progress-track">
+            <div id="bar-grammar-progress" class="progress-fill progress-jade" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="stat-card stat-compact">
+          <span class="stat-label">Điểm thi thử gần nhất</span>
+          <span id="stat-last-score" class="stat-value stat-highlight">—</span>
+        </div>
+
+        <div class="stat-card stat-compact">
+          <span class="stat-label">Thẻ cần ôn (SRS)</span>
+          <span id="stat-due-count" class="stat-value stat-highlight">0</span>
+        </div>
+      </div>
+
+      <div class="topic-filter-wrapper">
+        <span class="filter-caption">Chủ đề:</span>
+        <div id="topic-filter-bar" class="topic-filter-bar" role="group" aria-label="Lọc theo chủ đề"></div>
+      </div>
+    </section>
+
+    <nav id="main-tabs" class="main-tabs" role="tablist" aria-label="Khu vực luyện tập">
+      <button type="button" class="tab-btn active" data-tab="flashcards" role="tab" aria-selected="true">
+        Từ vựng &amp; SRS
+      </button>
+      <button type="button" class="tab-btn" data-tab="writing" role="tab" aria-selected="false">
+        Luyện viết nét
+      </button>
+      <button type="button" class="tab-btn" data-tab="grammar" role="tab" aria-selected="false">
+        Ngữ pháp
+      </button>
+      <button type="button" class="tab-btn" data-tab="mocktest" role="tab" aria-selected="false">
+        Phòng thi thử
+      </button>
+      <button type="button" class="tab-btn" data-tab="news" role="tab" aria-selected="false">
+        Đọc thực tế
+      </button>
+      <button type="button" class="tab-btn" data-tab="chat" role="tab" aria-selected="false">
+        💬 Giao tiếp AI 1-1
+      </button>
+    </nav>
+
+    <!-- Panel 1: Từ vựng & SRS -->
+    <section id="panel-flashcards" class="tab-panel active" role="tabpanel">
+      <div class="panel-toolbar card">
+        <div class="toolbar-group">
+          <label for="fc-mode-select" class="sr-only">Chế độ lọc thẻ</label>
+          <select id="fc-mode-select" class="form-select">
+            <option value="due">Cần ôn hôm nay (SRS)</option>
+            <option value="all">Tất cả từ vựng</option>
+            <option value="hard">Từ khó / Hay quên</option>
+            <option value="mastered">Đã thuộc</option>
+          </select>
+
+          <label for="fc-search" class="sr-only">Tìm kiếm từ vựng</label>
+          <input
+            type="search"
+            id="fc-search"
+            class="form-input"
+            placeholder="Tìm chữ Hán, Pinyin hoặc nghĩa..."
+          />
+        </div>
+
+        <div class="toolbar-group">
+          <button
+            type="button"
+            id="fc-speed-toggle"
+            class="btn btn-outline btn-sm"
+            title="Chuyển tốc độ đọc"
+          >
+            Tốc độ: 1.0x
+          </button>
+          <span id="fc-counter" class="pill-badge counter-badge">0 / 0</span>
+        </div>
+      </div>
+
+      <div class="flashcard-stage">
+        <div
+          id="flashcard-card"
+          class="flashcard-card"
+          role="button"
+          tabindex="0"
+          aria-label="Nhấn để lật thẻ từ vựng"
+        >
+          <div class="flashcard-inner">
+            <div class="flashcard-face flashcard-front">
+              <div class="fc-face-top">
+                <span id="fc-srs-badge" class="pill-badge srs-badge">Mới</span>
+                <span class="fc-flip-hint">Nhấn thẻ để lật</span>
+              </div>
+
+              <div class="fc-front-main">
+                <div id="fc-front-hanzi" class="fc-hanzi" lang="zh-CN">—</div>
+                <div id="fc-front-pinyin" class="fc-pinyin pinyin-toggleable">—</div>
+              </div>
+
+              <div class="fc-face-actions">
+                <button type="button" id="btn-fc-speak-word" class="btn btn-outline btn-sm">
+                  🔊 Nghe phát âm
+                </button>
+                <button type="button" id="btn-fc-jump-write" class="btn btn-jade-soft btn-sm">
+                  ✍️ Tập viết chữ này
+                </button>
+              </div>
+            </div>
+
+            <div class="flashcard-face flashcard-back">
+              <div class="fc-back-header">
+                <div class="fc-back-word">
+                  <span id="fc-back-hanzi" class="fc-hanzi-sm" lang="zh-CN">—</span>
+                  <span id="fc-back-pinyin" class="fc-pinyin-sm pinyin-toggleable">—</span>
+                </div>
+                <span id="fc-back-pos" class="pill-badge pos-badge">—</span>
+              </div>
+
+              <div id="fc-back-meaning" class="fc-meaning meaning-toggleable">—</div>
+
+              <div class="fc-example-box">
+                <div class="fc-example-head">
+                  <span class="fc-section-label">Ví dụ minh họa</span>
+                  <button type="button" id="btn-fc-speak-example" class="btn btn-outline btn-xs">
+                    🔊 Nghe câu
+                  </button>
+                </div>
+                <p id="fc-back-example" class="fc-example-hanzi" lang="zh-CN">—</p>
+                <p id="fc-back-example-pinyin" class="fc-example-pinyin pinyin-toggleable">—</p>
+                <p id="fc-back-example-meaning" class="fc-example-meaning meaning-toggleable">—</p>
+              </div>
+
+              <div class="fc-radical-box">
+                <span class="fc-section-label">Chiết tự &amp; Mẹo nhớ</span>
+                <p id="fc-back-radical" class="fc-radical-text">—</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="fc-controls-bar">
+          <div class="srs-actions" role="group" aria-label="Đánh giá mức độ ghi nhớ">
+            <button type="button" id="btn-srs-forgot" class="btn btn-srs-forgot">
+              Quên rồi (Ôn lại ngay)
+            </button>
+            <button type="button" id="btn-srs-vague" class="btn btn-srs-vague">
+              Mơ hồ (Ôn sớm)
+            </button>
+            <button type="button" id="btn-srs-mastered" class="btn btn-srs-mastered">
+              Đã thuộc (Giãn lịch)
+            </button>
+          </div>
+
+          <div class="fc-nav-actions">
+            <button type="button" id="btn-fc-prev" class="btn btn-outline btn-sm">← Trước</button>
+            <button type="button" id="btn-fc-shuffle" class="btn btn-outline btn-sm">🔀 Trộn thẻ</button>
+            <button type="button" id="btn-fc-next" class="btn btn-outline btn-sm">Tiếp →</button>
+          </div>
+        </div>
+      </div>
+
+      <section class="vocab-section">
+        <h3 class="section-heading">Danh sách từ vựng trong cấp độ</h3>
+        <div id="vocab-list-grid" class="vocab-list-grid"></div>
+      </section>
+    </section>
+
+    <!-- Panel 2: Luyện viết nét -->
+    <section id="panel-writing" class="tab-panel" role="tabpanel">
+      <div class="writing-layout">
+        <aside class="writing-sidebar card">
+          <h3 class="section-heading">Chọn từ luyện viết</h3>
+          <div class="custom-hanzi-form">
+            <label for="input-custom-hanzi" class="sr-only">Nhập chữ Hán tùy chỉnh</label>
+            <input
+              type="text"
+              id="input-custom-hanzi"
+              class="form-input"
+              placeholder="Nhập chữ Hán (vd: 谢谢)"
+              maxlength="12"
+            />
+            <button type="button" id="btn-load-custom-hanzi" class="btn btn-primary btn-sm">
+              Tải chữ
+            </button>
+          </div>
+          <div id="hw-word-select-list" class="hw-word-select-list"></div>
+        </aside>
+
+        <div class="writing-stage card">
+          <div class="hw-header-info">
+            <div id="hw-char-pills" class="hw-char-pills" role="group" aria-label="Chọn từng chữ Hán"></div>
+            <div id="hw-word-info" class="hw-word-info"></div>
+          </div>
+
+          <div class="tianzige-wrapper">
+            <div id="hanzi-writer-target" class="tianzige-box" aria-label="Ô luyện viết chữ Hán Điền Tự Cách"></div>
+          </div>
+
+          <div class="hw-controls">
+            <button type="button" id="btn-hw-animate" class="btn btn-primary btn-sm">
+              ▶ Xem nét viết
+            </button>
+            <button type="button" id="btn-hw-loop" class="btn btn-outline btn-sm">
+              🔁 Lặp nét
+            </button>
+            <button type="button" id="btn-hw-quiz" class="btn btn-jade btn-sm">
+              ✍️ Tự viết kiểm tra
+            </button>
+            <button type="button" id="btn-hw-outline" class="btn btn-outline btn-sm">
+              👁️ Ẩn/Hiện nét mờ
+            </button>
+            <button type="button" id="btn-hw-speak" class="btn btn-outline btn-sm">
+              🔊 Phát âm
+            </button>
+          </div>
+
+          <div id="hw-feedback" class="hw-feedback" role="status">
+            Chọn một chữ Hán hoặc bấm "Tự viết kiểm tra" để luyện nét trong ô Điền Tự Cách (田字格).
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Panel 3: Ngữ pháp & Dễ nhầm lẫn -->
+    <section id="panel-grammar" class="tab-panel" role="tabpanel">
+      <div class="grammar-layout">
+        <section class="grammar-section">
+          <h3 class="section-heading">Điểm ngữ pháp trọng tâm</h3>
+          <div id="grammar-list" class="grammar-list"></div>
+        </section>
+
+        <section class="confusable-section">
+          <h3 class="section-heading">Cặp từ dễ nhầm lẫn</h3>
+          <div id="confusable-list" class="confusable-list"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Panel 4: Phòng thi thử -->
+    <section id="panel-mocktest" class="tab-panel" role="tabpanel">
+      <div id="mock-lobby" class="mock-view card">
+        <div class="mock-lobby-header">
+          <div>
+            <h3 class="section-heading">Phòng thi thử chuẩn HSK</h3>
+            <p class="muted-meta">
+              Luyện đủ 3 kỹ năng Nghe · Đọc · Viết với đồng hồ đếm ngược, chấm điểm chi tiết và sổ tay lỗi sai.
+            </p>
+          </div>
+          <button type="button" id="btn-open-mistakes" class="btn btn-outline btn-sm">
+            📒 Sổ tay lỗi sai <span id="mistakes-count-badge" class="pill-badge count-badge">0</span>
+          </button>
+        </div>
+
+        <div class="mock-config-grid">
+          <div class="form-field">
+            <label for="mock-skill-select">Kỹ năng luyện thi</label>
+            <select id="mock-skill-select" class="form-select">
+              <option value="all">Tổng hợp (Nghe + Đọc + Viết)</option>
+              <option value="listening">Nghe hiểu (听力)</option>
+              <option value="reading">Đọc hiểu (阅读)</option>
+              <option value="writing">Viết &amp; Sắp xếp câu (书写)</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="mock-duration-select">Thời lượng làm bài</label>
+            <select id="mock-duration-select" class="form-select">
+              <option value="official">Thời gian chuẩn theo cấp độ</option>
+              <option value="quick">Luyện nhanh (15 phút)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="mock-lobby-actions">
+          <button type="button" id="btn-start-mock" class="btn btn-primary">
+            🚀 Bắt đầu làm bài
+          </button>
+          <button type="button" id="btn-ai-gen-mock" class="btn btn-jade">
+            ✨ AI tạo đề mới
+          </button>
+        </div>
+      </div>
+
+      <div id="mock-active" class="mock-view hidden">
+        <div class="exam-topbar card">
+          <div class="exam-meta">
+            <span id="exam-progress-text" class="exam-progress-text">Đã trả lời 0 / 0</span>
+            <span id="exam-timer" class="exam-timer">00:00</span>
+          </div>
+          <div class="exam-actions">
+            <button type="button" id="btn-cancel-exam" class="btn btn-outline btn-sm">
+              Hủy bài thi
+            </button>
+            <button type="button" id="btn-submit-exam" class="btn btn-primary btn-sm">
+              Nộp bài
+            </button>
+          </div>
+        </div>
+
+        <div id="exam-questions-container" class="exam-questions-container"></div>
+      </div>
+
+      <div id="mock-results" class="mock-view hidden">
+        <div id="result-summary" class="result-summary card"></div>
+        <div class="results-toolbar">
+          <h3 class="section-heading">Chi tiết đáp án &amp; Giải thích</h3>
+          <button type="button" id="btn-back-lobby" class="btn btn-outline btn-sm">
+            ← Quay lại phòng thi
+          </button>
+        </div>
+        <div id="result-review-list" class="result-review-list"></div>
+      </div>
+
+      <div id="mock-mistakes" class="mock-view hidden">
+        <div class="results-toolbar card">
+          <div>
+            <h3 class="section-heading">Sổ tay lỗi sai</h3>
+            <p class="muted-meta">Tổng hợp các câu trả lời sai để ôn tập lại có chủ đích.</p>
+          </div>
+          <button type="button" id="btn-mistakes-back" class="btn btn-outline btn-sm">
+            ← Quay lại phòng thi
+          </button>
+        </div>
+        <div id="mistakes-list" class="mistakes-list"></div>
+      </div>
+    </section>
+
+    <!-- Panel 5: Đọc thực tế -->
+    <section id="panel-news" class="tab-panel" role="tabpanel">
+      <div class="panel-toolbar card">
+        <div class="toolbar-group">
+          <label for="news-topic-select" class="sr-only">Chọn chủ đề bài đọc</label>
+          <select id="news-topic-select" class="form-select">
+            <option value="all">Tất cả chủ đề</option>
+            <option value="Đời sống">Đời sống</option>
+            <option value="Công nghệ">Công nghệ &amp; Kỹ thuật</option>
+            <option value="Văn hóa">Văn hóa &amp; Xã hội</option>
+            <option value="Kinh tế">Kinh tế &amp; Công việc</option>
+          </select>
+          <button type="button" id="btn-ai-gen-news" class="btn btn-jade btn-sm">
+            ✨ AI tạo bài đọc theo trình độ
+          </button>
+        </div>
+
+        <div class="toolbar-group">
+          <button type="button" id="btn-news-speak" class="btn btn-primary btn-sm">
+            🔊 Nghe bài đọc
+          </button>
+          <button type="button" id="btn-news-stop" class="btn btn-outline btn-sm">
+            ⏹ Dừng đọc
+          </button>
+          <button type="button" id="news-speed-toggle" class="btn btn-outline btn-sm">
+            Tốc độ: 1.0x
+          </button>
+        </div>
+      </div>
+
+      <div class="news-layout">
+        <aside id="news-list-sidebar" class="news-list-sidebar card" aria-label="Danh sách bài đọc"></aside>
+        <article id="news-reader-content" class="news-reader-content card"></article>
+      </div>
+    </section>
+
+    <!-- Panel 6: Giao tiếp AI 1-1 -->
+    <section id="panel-chat" class="tab-panel hidden" role="tabpanel">
+      <div class="chat-layout">
+        <aside class="chat-sidebar card" aria-label="Cấu hình hội thoại">
+          <h3 class="section-heading">Chọn chủ đề giao tiếp</h3>
+          <div id="chat-scenario-list" class="chat-scenario-list"></div>
+
+          <div class="form-field chat-sidebar-field">
+            <label for="chat-custom-topic">Chủ đề tùy chọn</label>
+            <input
+              type="text"
+              id="chat-custom-topic"
+              class="form-input"
+              placeholder="Hoặc nhập chủ đề bất kỳ (vd: Phỏng vấn IT, Hẹn đi ăn)..."
+              maxlength="120"
+            />
+          </div>
+
+          <div class="form-field chat-sidebar-field">
+            <label for="chat-reflex-select">Đồng hồ phản xạ</label>
+            <select id="chat-reflex-select" class="form-select">
+              <option value="0">Tắt đếm giờ</option>
+              <option value="15">Phản xạ nhanh (15 giây)</option>
+              <option value="30" selected>Chuẩn (30 giây)</option>
+              <option value="45">Thong thả (45 giây)</option>
+            </select>
+          </div>
+
+          <label class="checkbox-field chat-auto-speak-field">
+            <input type="checkbox" id="chat-auto-speak" checked />
+            <span>Tự động đọc câu AI trả lời</span>
+          </label>
+
+          <div class="chat-sidebar-actions">
+            <button type="button" id="chat-speed-toggle" class="btn btn-outline btn-sm">
+              Tốc độ: 1.0x
+            </button>
+            <button type="button" id="btn-chat-start" class="btn btn-primary btn-sm">
+              🎬 Bắt đầu hội thoại mới
+            </button>
+          </div>
+        </aside>
+
+        <div class="chat-stage card">
+          <div class="chat-stage-header">
+            <div class="chat-header-info">
+              <div class="chat-title-row">
+                <h3 id="chat-active-topic" class="section-heading">Chọn chủ đề để bắt đầu</h3>
+                <span id="chat-level-pill" class="pill-badge band-badge">HSK 1</span>
+              </div>
+              <p id="chat-role-subtitle" class="muted-meta">Luyện phản xạ giao tiếp tiếng Trung 1 kèm 1 theo trình độ HSK của bạn.</p>
+            </div>
+
+            <div class="chat-header-actions">
+              <span id="chat-reflex-timer" class="pill-badge chat-reflex-timer hidden" aria-live="polite">⏱ 30s</span>
+              <button type="button" id="btn-chat-summary" class="btn btn-jade-soft btn-sm">
+                📊 Chấm điểm &amp; Tổng kết
+              </button>
+              <button type="button" id="btn-chat-clear" class="btn btn-outline btn-sm">
+                🗑 Xóa hội thoại
+              </button>
+            </div>
+          </div>
+
+          <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+
+          <div id="chat-summary-box" class="chat-summary-box hidden"></div>
+
+          <div id="chat-suggestions-bar" class="chat-suggestions-bar hidden">
+            <div class="chat-suggestions-head">
+              <button type="button" id="btn-chat-toggle-hints" class="btn btn-outline btn-xs">
+                💡 Xem gợi ý trả lời
+              </button>
+              <span class="muted-meta">Bấm vào câu gợi ý để điền nhanh</span>
+            </div>
+            <div id="chat-suggestions-list" class="chat-suggestions-list hidden"></div>
+          </div>
+
+          <div class="chat-composer">
+            <button
+              type="button"
+              id="btn-chat-mic"
+              class="btn btn-outline btn-sm chat-mic-btn"
+              title="Nói tiếng Trung qua micro (zh-CN)"
+            >
+              🎤 Nói
+            </button>
+            <label for="chat-input" class="sr-only">Nhập câu trả lời tiếng Trung hoặc Pinyin</label>
+            <textarea
+              id="chat-input"
+              class="form-input chat-input"
+              rows="2"
+              placeholder="Nhập tiếng Trung, Pinyin hoặc bấm 🎤 để nói... (Enter để gửi)"
+            ></textarea>
+            <button type="button" id="btn-chat-send" class="btn btn-primary btn-sm chat-send-btn">
+              Gửi ➤
+            </button>
+          </div>
+          <div id="chat-mic-status" class="chat-mic-status muted-meta" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Gemini API Settings Modal -->
+  <div
+    id="modal-api"
+    class="modal-overlay hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-api-title"
+  >
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-api-title">Cấu hình Gemini API</h3>
+        <button type="button" id="btn-close-api-modal" class="btn-icon" aria-label="Đóng cửa sổ">
+          ✕
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <p class="muted-meta">
+          API Key chỉ được lưu cục bộ trên trình duyệt (localStorage) để tạo đề thi thử, bài đọc mới, chấm bài viết và cập nhật tài liệu HSK.
+        </p>
+
+        <div class="form-field">
+          <label for="input-gemini-key">Gemini API Key</label>
+          <div class="input-with-btn">
+            <input
+              type="password"
+              id="input-gemini-key"
+              class="form-input"
+              placeholder="AIza..."
+              autocomplete="off"
+            />
+            <button type="button" id="btn-toggle-key-vis" class="btn btn-outline btn-sm">
+              Hiện
+            </button>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="select-gemini-model">Mô hình Gemini</label>
+          <select id="select-gemini-model" class="form-select">
+            <option value="gemini-2.5-flash" selected>gemini-2.5-flash (Nhanh, ổn định)</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro (Chuyên sâu)</option>
+          </select>
+        </div>
+
+        <label class="checkbox-field">
+          <input type="checkbox" id="checkbox-use-grounding" />
+          <span>Bật Google Search Grounding (cập nhật dữ liệu &amp; tin tức HSK mới)</span>
+        </label>
+
+        <div id="api-test-status" class="api-test-status" role="status"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" id="btn-clear-api" class="btn btn-outline btn-sm">Xóa Key</button>
+        <div class="modal-footer-right">
+          <button type="button" id="btn-test-api" class="btn btn-outline btn-sm">Kiểm tra kết nối</button>
+          <button type="button" id="btn-save-api" class="btn btn-primary btn-sm">Lưu cấu hình</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>
