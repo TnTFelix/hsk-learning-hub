@@ -2730,6 +2730,49 @@ textarea {
   padding: 0.55rem 0.75rem;
 }
 
+/* ---------- User vs Admin Role Gating ---------- */
+body:not(.role-admin) .admin-only {
+  display: none !important;
+}
+
+.btn-role-auth.is-admin {
+  border-color: var(--teal);
+  background-color: var(--teal-soft);
+  color: var(--teal-hover);
+  font-weight: 700;
+}
+
+.admin-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1.15rem;
+  border-left: 4px solid var(--teal);
+  background: linear-gradient(90deg, var(--teal-soft), var(--surface));
+}
+
+.admin-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.admin-role-badge {
+  background-color: var(--teal);
+  color: #ffffff;
+}
+
+.admin-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 /* ---------- Responsive Breakpoints ---------- */
 @media (max-width: 900px) {
   #level-switcher,
@@ -2903,5 +2946,17 @@ textarea {
   .chat-send-btn {
     flex: 1 1 0;
     min-height: 42px;
+  }
+
+  .admin-banner {
+    padding: 0.75rem 0.9rem;
+  }
+
+  .admin-banner-actions {
+    width: 100%;
+  }
+
+  .admin-banner-actions .btn {
+    flex: 1 1 0;
   }
 }
