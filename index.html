@@ -76,17 +76,40 @@
         <button
           type="button"
           id="btn-open-api-modal"
-          class="btn btn-outline btn-sm btn-api"
+          class="btn btn-outline btn-sm btn-api admin-only"
           title="Cấu hình Gemini API"
         >
           <span id="api-status-dot" class="api-dot disconnected" aria-hidden="true"></span>
           <span>Gemini AI</span>
+        </button>
+        <button
+          type="button"
+          id="btn-role-auth"
+          class="btn btn-outline btn-sm btn-role-auth"
+          title="Chuyển đổi quyền Admin"
+        >
+          🔐 Admin
         </button>
       </div>
     </div>
   </header>
 
   <main class="container app-main">
+    <section id="admin-banner" class="admin-banner admin-only card" aria-label="Bảng điều khiển Admin">
+      <div class="admin-banner-info">
+        <span class="pill-badge admin-role-badge">🛡️ Chế độ Admin</span>
+        <span class="muted-meta">Bạn có quyền cấu hình Gemini API, đổi model AI và đồng bộ dữ liệu HSK mới.</span>
+      </div>
+      <div class="admin-banner-actions">
+        <button type="button" id="btn-admin-open-api" class="btn btn-outline btn-sm">
+          ⚙️ Cấu hình AI &amp; Proxy
+        </button>
+        <button type="button" id="btn-admin-logout" class="btn btn-outline btn-sm">
+          Đăng xuất về User
+        </button>
+      </div>
+    </section>
+
     <section class="dashboard-banner card" aria-label="Bảng điều khiển cấp độ HSK">
       <div class="dashboard-top">
         <div class="level-heading">
@@ -104,7 +127,7 @@
           </div>
         </div>
 
-        <div class="live-sync-box">
+        <div class="live-sync-box admin-only">
           <button type="button" id="btn-update-hsk-live" class="btn btn-jade btn-sm">
             🔄 Cập nhật tài liệu HSK mới
           </button>
@@ -665,6 +688,57 @@
         <div class="modal-footer-right">
           <button type="button" id="btn-test-api" class="btn btn-outline btn-sm">Kiểm tra kết nối</button>
           <button type="button" id="btn-save-api" class="btn btn-primary btn-sm">Lưu cấu hình</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Login Modal -->
+  <div
+    id="modal-admin-login"
+    class="modal-overlay hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-admin-title"
+  >
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-admin-title">Đăng nhập quyền Admin</h3>
+        <button type="button" id="btn-close-admin-modal" class="btn-icon" aria-label="Đóng cửa sổ">
+          ✕
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <p class="muted-meta">
+          Nhập mật khẩu Admin (xác thực qua máy chủ Cloudflare Worker) để mở khóa cấu hình AI, đổi model và cập nhật kho dữ liệu HSK.
+        </p>
+
+        <div class="form-field">
+          <label for="input-admin-password">Mật khẩu Admin</label>
+          <div class="input-with-btn">
+            <input
+              type="password"
+              id="input-admin-password"
+              class="form-input"
+              placeholder="Nhập mật khẩu Admin..."
+              autocomplete="current-password"
+            />
+            <button type="button" id="btn-toggle-admin-pass" class="btn btn-outline btn-sm">
+              Hiện
+            </button>
+          </div>
+        </div>
+
+        <div id="admin-login-status" class="api-test-status" role="status"></div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="muted-meta">Phiên Admin có hiệu lực 24 giờ trên trình duyệt này.</span>
+        <div class="modal-footer-right">
+          <button type="button" id="btn-admin-login-submit" class="btn btn-primary btn-sm">
+            🔓 Đăng nhập Admin
+          </button>
         </div>
       </div>
     </div>
