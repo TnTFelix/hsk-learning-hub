@@ -611,11 +611,22 @@
 
       <div class="modal-body">
         <p class="muted-meta">
-          API Key chỉ được lưu cục bộ trên trình duyệt (localStorage) để tạo đề thi thử, bài đọc mới, chấm bài viết và cập nhật tài liệu HSK.
+          Ưu tiên dùng <strong>Cloudflare Worker Proxy URL</strong> (ẩn API Key trên máy chủ, ai mở link cũng dùng AI ngay) hoặc nhập <strong>Gemini API Key</strong> cá nhân trực tiếp (chỉ lưu cục bộ trên trình duyệt).
         </p>
 
         <div class="form-field">
-          <label for="input-gemini-key">Gemini API Key</label>
+          <label for="input-proxy-url">Cloudflare Worker Proxy URL (Khuyên dùng — ẩn API Key)</label>
+          <input
+            type="url"
+            id="input-proxy-url"
+            class="form-input"
+            placeholder="https://hsk-gemini-proxy.<ten-ban>.workers.dev"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="form-field">
+          <label for="input-gemini-key">Gemini API Key (Tùy chọn nếu không dùng Proxy)</label>
           <div class="input-with-btn">
             <input
               type="password"
