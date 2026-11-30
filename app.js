@@ -4517,8 +4517,25 @@ const HSK_EXTRA_VOCAB = {
   // --------------------------------------------------------------------------
   // Speech Synthesis (zh-CN)
   // --------------------------------------------------------------------------
+  function extractChineseForSpeech(text) {
+    let s = String(text || '');
+    s = s.replace(/\([^)]*\)/g, ' ').replace(/（[^）]*）/g, ' ');
+    s = s.replace(/\s*\/\s*/g, '，');
+    return s
+      .replace(/[^0-9\u4e00-\u9fff\u3000-\u303f\uff00-\uffef，。？！、；：\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function speakChinese(text, rate = 1.0) {
-    const clean = String(text || '').trim();
+    let clean = String(text || '').trim();
+    if (/[\u4e00-\u9fff]/.test(clean)) {
+      clean = clean
+        .replace(/\([^)\u4e00-\u9fff]*\)/g, ' ')
+        .replace(/（[^）\u4e00-\u9fff]*）/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
     if (!clean) return;
     if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
       showToast('Trình duyệt không hỗ trợ đọc giọng nói (SpeechSynthesis).', 'error');
@@ -5141,23 +5158,23 @@ const HSK_EXTRA_VOCAB = {
                   <div class="left compare-side">
                     <div class="confusable-term-row">
                       <span class="compare-word">${escapeHtml(c.left?.term || '')}</span>
-                      <button type="button" class="btn-icon" data-speak="${escapeHtml(c.left?.term || '')}" title="Nghe phát âm">🔊</button>
+                      <button type="button" class="btn-icon" data-speak="${escapeHtml(extractChineseForSpeech(c.left?.term))}" title="Nghe phát âm">🔊</button>
                     </div>
                     <p class="confusable-usage">${escapeHtml(c.left?.usage || '')}</p>
                     <div class="confusable-example">
                       <span class="hanzi">${escapeHtml(c.left?.example || '')}</span>
-                      <button type="button" class="btn-icon" data-speak="${escapeHtml(c.left?.example || '')}" title="Nghe ví dụ">🔊</button>
+                      <button type="button" class="btn-icon" data-speak="${escapeHtml(extractChineseForSpeech(c.left?.example))}" title="Nghe ví dụ">🔊</button>
                     </div>
                   </div>
                   <div class="right compare-side">
                     <div class="confusable-term-row">
                       <span class="compare-word">${escapeHtml(c.right?.term || '')}</span>
-                      <button type="button" class="btn-icon" data-speak="${escapeHtml(c.right?.term || '')}" title="Nghe phát âm">🔊</button>
+                      <button type="button" class="btn-icon" data-speak="${escapeHtml(extractChineseForSpeech(c.right?.term))}" title="Nghe phát âm">🔊</button>
                     </div>
                     <p class="confusable-usage">${escapeHtml(c.right?.usage || '')}</p>
                     <div class="confusable-example">
                       <span class="hanzi">${escapeHtml(c.right?.example || '')}</span>
-                      <button type="button" class="btn-icon" data-speak="${escapeHtml(c.right?.example || '')}" title="Nghe ví dụ">🔊</button>
+                      <button type="button" class="btn-icon" data-speak="${escapeHtml(extractChineseForSpeech(c.right?.example))}" title="Nghe ví dụ">🔊</button>
                     </div>
                   </div>
                 </div>
