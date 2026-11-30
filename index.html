@@ -59,7 +59,7 @@
         <button
           type="button"
           id="btn-export-json"
-          class="btn btn-outline btn-sm"
+          class="btn btn-outline btn-sm admin-only"
           title="Xuất tiến độ học ra tệp JSON"
         >
           Xuất JSON
@@ -67,7 +67,7 @@
         <button
           type="button"
           id="btn-import-json"
-          class="btn btn-outline btn-sm"
+          class="btn btn-outline btn-sm admin-only"
           title="Nhập tiến độ học từ tệp JSON"
         >
           Nhập JSON
@@ -98,11 +98,17 @@
     <section id="admin-banner" class="admin-banner admin-only card" aria-label="Bảng điều khiển Admin">
       <div class="admin-banner-info">
         <span class="pill-badge admin-role-badge">🛡️ Chế độ Admin</span>
-        <span class="muted-meta">Bạn có quyền cấu hình Gemini API, đổi model AI và đồng bộ dữ liệu HSK mới.</span>
+        <span class="muted-meta">Toàn quyền cấu hình Gemini AI, sao lưu/khôi phục JSON và cập nhật tài liệu HSK.</span>
       </div>
       <div class="admin-banner-actions">
         <button type="button" id="btn-admin-open-api" class="btn btn-outline btn-sm">
           ⚙️ Cấu hình AI &amp; Proxy
+        </button>
+        <button type="button" id="btn-admin-export-json" class="btn btn-outline btn-sm">
+          📤 Xuất JSON
+        </button>
+        <button type="button" id="btn-admin-import-json" class="btn btn-outline btn-sm">
+          📥 Nhập JSON
         </button>
         <button type="button" id="btn-admin-logout" class="btn btn-outline btn-sm">
           Đăng xuất về User
