@@ -3695,6 +3695,7 @@ const HSK_EXTRA_VOCAB = {
 
   const STATE_KEY = 'hsk_hub_state_v1';
   const API_CONFIG_KEY = 'hsk_hub_api_config_v1';
+  const ADMIN_SESSION_KEY = 'hsk_hub_admin_session_v1';
   const DEFAULT_PROXY_URL = 'https://hsk-gemini-proxy.ngcthnh-trn1628.workers.dev';
   const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
   const FALLBACK_GEMINI_MODELS = [
@@ -3719,6 +3720,8 @@ const HSK_EXTRA_VOCAB = {
   // --------------------------------------------------------------------------
   let state = loadState();
   let apiConfig = loadApiConfig();
+  let adminSession = loadAdminSession();
+  let currentRole = 'user';
 
   let activeTab = 'flashcards';
   let fcSpeed = 1.0;
@@ -4240,6 +4243,166 @@ const HSK_EXTRA_VOCAB = {
     } catch (e) {
       showToast('Không thể lưu cấu hình API.', 'error');
     }
+  }
+
+  function loadAdminSession() {
+    try {
+      const raw = localStorage.getItem(ADMIN_SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.token !== 'string' || !parsed.token) return null;
+      if (Number(parsed.expiresAt) <= Date.now()) {
+        localStorage.removeItem(ADMIN_SESSION_KEY);
+        return null;
+      }
+      return { token: parsed.token, expiresAt: Number(parsed.expiresAt) };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveAdminSession(sessionObj) {
+    adminSession = sessionObj;
+    try {
+      localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(sessionObj));
+    } catch (_) {}
+  }
+
+  function clearAdminSession() {
+    adminSession = null;
+    currentRole = 'user';
+    try {
+      localStorage.removeItem(ADMIN_SESSION_KEY);
+    } catch (_) {}
+  }
+
+  function isAdmin() {
+    return currentRole === 'admin';
+  }
+
+  function applyRoleUI() {
+    const admin = isAdmin();
+    document.body.classList.toggle('role-admin', admin);
+    const btn = $('btn-role-auth');
+    if (btn) {
+      btn.classList.toggle('is-admin', admin);
+      btn.textContent = admin ? '🛡️ Admin' : '🔐 Admin';
+      btn.title = admin ? 'Đang ở chế độ Admin (bấm để đăng xuất)' : 'Đăng nhập quyền Admin';
+    }
+  }
+
+  async function verifyStoredAdminSession() {
+    if (!adminSession || !adminSession.token) {
+      currentRole = 'user';
+      applyRoleUI();
+      return;
+    }
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl) {
+      clearAdminSession();
+      applyRoleUI();
+      return;
+    }
+    try {
+      const res = await fetch(`${proxyUrl}/auth/verify`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminSession.token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.ok && data.role === 'admin') {
+          currentRole = 'admin';
+          applyRoleUI();
+          return;
+        }
+      }
+    } catch (_) {}
+    clearAdminSession();
+    applyRoleUI();
+  }
+
+  function openAdminLoginModal() {
+    const modal = $('modal-admin-login');
+    if (!modal) return;
+    if ($('input-admin-password')) {
+      $('input-admin-password').value = '';
+      $('input-admin-password').type = 'password';
+    }
+    if ($('btn-toggle-admin-pass')) {
+      $('btn-toggle-admin-pass').textContent = 'Hiện';
+    }
+    if ($('admin-login-status')) {
+      $('admin-login-status').textContent = '';
+      $('admin-login-status').className = 'api-test-status';
+    }
+    modal.classList.remove('hidden');
+    setTimeout(() => $('input-admin-password')?.focus(), 50);
+  }
+
+  function closeAdminLoginModal() {
+    const modal = $('modal-admin-login');
+    if (modal) modal.classList.add('hidden');
+  }
+
+  async function handleAdminLogin() {
+    const passInput = $('input-admin-password');
+    const password = (passInput?.value || '').trim();
+    const statusEl = $('admin-login-status');
+    const btn = $('btn-admin-login-submit');
+    const proxyUrl = getEffectiveProxyUrl();
+
+    if (!password) {
+      if (statusEl) {
+        statusEl.textContent = 'Vui lòng nhập mật khẩu Admin.';
+        statusEl.className = 'api-test-status error';
+      }
+      return;
+    }
+    if (!proxyUrl) {
+      if (statusEl) {
+        statusEl.textContent = 'Chưa có máy chủ xác thực Cloudflare Worker.';
+        statusEl.className = 'api-test-status error';
+      }
+      return;
+    }
+
+    setButtonLoading(btn, true, '⏳ Đang xác thực...');
+    if (statusEl) {
+      statusEl.textContent = 'Đang kiểm tra mật khẩu với máy chủ...';
+      statusEl.className = 'api-test-status';
+    }
+
+    try {
+      const res = await fetch(`${proxyUrl}/auth/admin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data?.token) {
+        throw new Error(data?.error?.message || 'Đăng nhập Admin thất bại.');
+      }
+
+      saveAdminSession({ token: data.token, expiresAt: data.expiresAt });
+      currentRole = 'admin';
+      applyRoleUI();
+      closeAdminLoginModal();
+      showToast('Đã chuyển sang chế độ Admin!', 'success');
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `❌ ${err.message}`;
+        statusEl.className = 'api-test-status error';
+      }
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  function logoutAdmin() {
+    clearAdminSession();
+    closeApiModal();
+    applyRoleUI();
+    showToast('Đã đăng xuất về chế độ User.', 'info');
   }
 
   function getEffectiveStreakCount() {
@@ -6781,6 +6944,11 @@ Trả về JSON đúng cấu trúc:
   // AI Live Features (Update HSK Live, AI Mock, AI News, AI Tutor)
   // --------------------------------------------------------------------------
   async function handleUpdateHskLive() {
+    if (!isAdmin()) {
+      showToast('Chỉ Admin mới có quyền cập nhật dữ liệu hệ thống.', 'warning');
+      openAdminLoginModal();
+      return;
+    }
     const btn = $('btn-update-hsk-live');
     const lvl = state.activeLevel;
     const data = getLevelData(lvl);
@@ -7148,6 +7316,11 @@ Trả lời súc tích, dễ nhớ.`;
   // API Modal Handlers
   // --------------------------------------------------------------------------
   function openApiModal() {
+    if (!isAdmin()) {
+      showToast('Chỉ Admin mới có quyền cấu hình Gemini API.', 'warning');
+      openAdminLoginModal();
+      return;
+    }
     const modal = $('modal-api');
     if (!modal) return;
     if ($('input-proxy-url')) {
@@ -7262,6 +7435,36 @@ Trả lời súc tích, dễ nhớ.`;
     });
 
     $('btn-open-api-modal')?.addEventListener('click', openApiModal);
+    $('btn-admin-open-api')?.addEventListener('click', openApiModal);
+    $('btn-admin-logout')?.addEventListener('click', logoutAdmin);
+
+    $('btn-role-auth')?.addEventListener('click', () => {
+      if (isAdmin()) {
+        logoutAdmin();
+      } else {
+        openAdminLoginModal();
+      }
+    });
+    $('btn-close-admin-modal')?.addEventListener('click', closeAdminLoginModal);
+    $('modal-admin-login')?.addEventListener('click', (e) => {
+      if (e.target === $('modal-admin-login')) closeAdminLoginModal();
+    });
+    $('btn-toggle-admin-pass')?.addEventListener('click', () => {
+      const input = $('input-admin-password');
+      const toggle = $('btn-toggle-admin-pass');
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      if (toggle) toggle.textContent = show ? 'Ẩn' : 'Hiện';
+    });
+    $('btn-admin-login-submit')?.addEventListener('click', handleAdminLogin);
+    $('input-admin-password')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleAdminLogin();
+      }
+    });
+
     $('btn-close-api-modal')?.addEventListener('click', closeApiModal);
     $('modal-api')?.addEventListener('click', (e) => {
       if (e.target === $('modal-api')) closeApiModal();
@@ -7834,10 +8037,12 @@ Trả lời súc tích, dễ nhớ.`;
   // Bootstrap
   // --------------------------------------------------------------------------
   function init() {
+    applyRoleUI();
     bindEvents();
     renderAll();
     switchTab('flashcards');
     showMockView('lobby');
+    verifyStoredAdminSession();
   }
 
   if (document.readyState === 'loading') {
