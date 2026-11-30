@@ -1,0 +1,32 @@
+{
+  "name": "HSK Learning & Practice Hub (HSK 1-6)",
+  "short_name": "HSK Hub",
+  "description": "Lộ trình học tiếng Trung HSK 1-6: Flashcards SRS, Viết nét chữ Hán, Ngữ pháp, Thi thử và Luyện nói AI.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#dc2626",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

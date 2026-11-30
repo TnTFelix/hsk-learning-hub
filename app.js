@@ -8065,6 +8065,156 @@ Trả lời súc tích, dễ nhớ.`;
   }
 
   // --------------------------------------------------------------------------
+  // PWA Service Worker & Smart Mobile Install Assistant
+  // --------------------------------------------------------------------------
+  const INSTALL_DISMISSED_KEY = 'hsk_install_banner_dismissed_v1';
+  let deferredInstallPrompt = null;
+
+  function registerPwaServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+      return;
+    }
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  function detectMobilePlatform() {
+    const ua = navigator.userAgent || '';
+    const isIpadDesktopUa = navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua);
+    const isIos = /iPhone|iPad|iPod/i.test(ua) || isIpadDesktopUa;
+    const isAndroid = /Android/i.test(ua);
+    const isMobile = isIos || isAndroid || /Mobile/i.test(ua);
+    const isInAppBrowser = /(Zalo|FBAN|FBAV|Messenger|Instagram|Line|MicroMessenger|BytedanceWebview|musical_ly|TikTok)/i.test(ua);
+    const isChromeIos = isIos && /CriOS/i.test(ua);
+    const isStandalone =
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true;
+
+    return { isMobile, isIos, isAndroid, isInAppBrowser, isChromeIos, isStandalone };
+  }
+
+  function updateMobileInstallBanner() {
+    const banner = $('mobile-install-banner');
+    const titleEl = $('mobile-install-title');
+    const descEl = $('mobile-install-desc');
+    const installBtn = $('btn-mobile-install-action');
+    const copyBtn = $('btn-mobile-copy-link');
+    if (!banner || !titleEl || !descEl) return;
+
+    const info = detectMobilePlatform();
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem(INSTALL_DISMISSED_KEY) === '1';
+    } catch (_) {}
+
+    if (info.isStandalone || dismissed || !info.isMobile) {
+      banner.classList.add('hidden');
+      return;
+    }
+
+    if (installBtn) installBtn.classList.add('hidden');
+    if (copyBtn) copyBtn.classList.add('hidden');
+
+    if (info.isInAppBrowser) {
+      titleEl.textContent = 'Mở bằng trình duyệt để lưu thành App';
+      if (info.isIos) {
+        descEl.textContent = 'Đang mở trong ứng dụng chat: bấm nút ⋯ → Mở bằng Safari, rồi bấm Chia sẻ ↑ → Thêm vào Màn hình chính.';
+      } else {
+        descEl.textContent = 'Đang mở trong ứng dụng chat: bấm nút ⋮ ở góc trên → Mở bằng Chrome để cài thành App.';
+      }
+      if (copyBtn) copyBtn.classList.remove('hidden');
+      banner.classList.remove('hidden');
+      return;
+    }
+
+    if (deferredInstallPrompt) {
+      titleEl.textContent = 'Cài HSK Hub thành App trên máy';
+      descEl.textContent = 'Bấm nút bên cạnh để thêm biểu tượng App ra màn hình chính và học mượt hơn.';
+      if (installBtn) installBtn.classList.remove('hidden');
+      banner.classList.remove('hidden');
+      return;
+    }
+
+    if (info.isIos) {
+      titleEl.textContent = 'Lưu HSK Hub thành App trên iPhone';
+      descEl.textContent = info.isChromeIos
+        ? 'Bấm nút Chia sẻ ↑ ở góc trên bên phải thanh địa chỉ → chọn Thêm vào Màn hình chính.'
+        : 'Bấm nút Chia sẻ ↑ ở thanh dưới Safari → chọn Thêm vào Màn hình chính.';
+      banner.classList.remove('hidden');
+      return;
+    }
+
+    if (info.isAndroid) {
+      titleEl.textContent = 'Lưu HSK Hub ra màn hình chính';
+      descEl.textContent = 'Bấm menu ⋮ ở góc trên Chrome → chọn Thêm vào màn hình chính (hoặc Cài đặt ứng dụng).';
+      banner.classList.remove('hidden');
+      return;
+    }
+
+    banner.classList.add('hidden');
+  }
+
+  function initInstallAssistant() {
+    registerPwaServiceWorker();
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updateMobileInstallBanner();
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      const banner = $('mobile-install-banner');
+      if (banner) banner.classList.add('hidden');
+      showToast('Đã cài HSK Hub lên màn hình chính!', 'success');
+    });
+
+    $('btn-mobile-install-action')?.addEventListener('click', async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      try {
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          $('mobile-install-banner')?.classList.add('hidden');
+        }
+      } catch (_) {}
+      deferredInstallPrompt = null;
+      updateMobileInstallBanner();
+    });
+
+    $('btn-mobile-copy-link')?.addEventListener('click', async () => {
+      const url = window.location.href;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(url);
+        } else {
+          const tmp = document.createElement('input');
+          tmp.value = url;
+          document.body.appendChild(tmp);
+          tmp.select();
+          document.execCommand('copy');
+          tmp.remove();
+        }
+        showToast('Đã chép link! Hãy dán vào Safari hoặc Chrome.', 'success');
+      } catch (_) {
+        showToast('Không tự chép được, hãy bấm nút ⋯ rồi chọn Mở bằng trình duyệt.', 'info');
+      }
+    });
+
+    $('btn-mobile-install-close')?.addEventListener('click', () => {
+      try {
+        localStorage.setItem(INSTALL_DISMISSED_KEY, '1');
+      } catch (_) {}
+      $('mobile-install-banner')?.classList.add('hidden');
+    });
+
+    updateMobileInstallBanner();
+  }
+
+  // --------------------------------------------------------------------------
   // Bootstrap
   // --------------------------------------------------------------------------
   function init() {
@@ -8074,6 +8224,7 @@ Trả lời súc tích, dễ nhớ.`;
     switchTab('flashcards');
     showMockView('lobby');
     verifyStoredAdminSession();
+    initInstallAssistant();
   }
 
   if (document.readyState === 'loading') {

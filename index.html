@@ -4,10 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#dc2626" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="HSK Hub" />
   <title>HSK Learning &amp; Practice Hub (HSK 1–6)</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
   <link
     rel="icon"
     type="image/svg+xml"
@@ -112,6 +116,27 @@
         </button>
         <button type="button" id="btn-admin-logout" class="btn btn-outline btn-sm">
           Đăng xuất về User
+        </button>
+      </div>
+    </section>
+
+    <section id="mobile-install-banner" class="mobile-install-banner card hidden" aria-label="Cài đặt ứng dụng trên điện thoại">
+      <div class="mobile-install-main">
+        <span class="mobile-install-icon" lang="zh-CN" aria-hidden="true">汉</span>
+        <div class="mobile-install-copy">
+          <strong id="mobile-install-title">Cài HSK Hub thành App trên điện thoại</strong>
+          <p id="mobile-install-desc" class="muted-meta"></p>
+        </div>
+      </div>
+      <div class="mobile-install-actions">
+        <button type="button" id="btn-mobile-install-action" class="btn btn-primary btn-sm hidden">
+          📲 Cài App ngay
+        </button>
+        <button type="button" id="btn-mobile-copy-link" class="btn btn-outline btn-sm hidden">
+          📋 Chép link
+        </button>
+        <button type="button" id="btn-mobile-install-close" class="btn-icon" aria-label="Đóng hướng dẫn cài App" title="Ẩn gợi ý này">
+          ✕
         </button>
       </div>
     </section>
