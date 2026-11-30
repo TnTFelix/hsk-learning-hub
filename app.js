@@ -3696,9 +3696,17 @@ const HSK_EXTRA_VOCAB = {
   const STATE_KEY = 'hsk_hub_state_v1';
   const API_CONFIG_KEY = 'hsk_hub_api_config_v1';
   const DEFAULT_PROXY_URL = 'https://hsk-gemini-proxy.ngcthnh-trn1628.workers.dev';
-  const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
-  const VALID_GEMINI_MODELS = [
+  const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+  const FALLBACK_GEMINI_MODELS = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.6-flash',
+    'gemini-3.7-flash',
     'gemini-3.8-flash',
+  ];
+  const VALID_GEMINI_MODELS = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-3.7-flash',
     'gemini-3.6-flash',
     'gemini-3.1-pro-preview',
     'gemini-2.5-flash',
@@ -6641,32 +6649,36 @@ Trả về JSON đúng cấu trúc:
     }
 
     const useDirectKey = Boolean(key);
-    const endpoint = useDirectKey
-      ? getGeminiEndpoint(model)
-      : `${proxyUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-
     const headers = { 'Content-Type': 'application/json' };
     if (useDirectKey) {
       headers['x-goog-api-key'] = key;
     }
 
-    let res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
+    const candidates = [model, ...FALLBACK_GEMINI_MODELS.filter((m) => m !== model)];
+    let lastRes = null;
+    let lastRaw = '';
 
-    if (res.status === 503) {
-      await new Promise((r) => setTimeout(r, 900));
-      res = await fetch(endpoint, {
+    for (let i = 0; i < candidates.length; i += 1) {
+      const m = candidates[i];
+      const endpoint = useDirectKey
+        ? getGeminiEndpoint(m)
+        : `${proxyUrl}/v1beta/models/${encodeURIComponent(m)}:generateContent`;
+
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
       });
+      const rawText = await res.text();
+      lastRes = res;
+      lastRaw = rawText;
+
+      if (res.ok || res.status !== 503) {
+        return { ok: res.ok, status: res.status, rawText };
+      }
     }
 
-    const rawText = await res.text();
-    return { ok: res.ok, status: res.status, rawText };
+    return { ok: Boolean(lastRes?.ok), status: lastRes?.status || 503, rawText: lastRaw };
   }
 
   async function callGeminiJSON({
