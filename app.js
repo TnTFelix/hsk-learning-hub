@@ -3722,6 +3722,7 @@ const HSK_EXTRA_VOCAB = {
   let apiConfig = loadApiConfig();
   let adminSession = loadAdminSession();
   let currentRole = 'user';
+  let adminScopeActive = false; // true khi đang chạy tác vụ chỉ dành cho Admin
 
   let activeTab = 'flashcards';
   let fcSpeed = 1.0;
@@ -4436,6 +4437,11 @@ const HSK_EXTRA_VOCAB = {
   }
 
   function exportLearningData() {
+    if (!isAdmin()) {
+      showToast('Chỉ Admin mới có quyền xuất dữ liệu JSON.', 'warning');
+      openAdminLoginModal();
+      return;
+    }
     // NEVER export apiKey or anything from API_CONFIG_KEY
     const payload = {
       app: 'HSK Learning & Practice Hub',
@@ -4469,6 +4475,11 @@ const HSK_EXTRA_VOCAB = {
   }
 
   function importLearningData(file) {
+    if (!isAdmin()) {
+      showToast('Chỉ Admin mới có quyền nhập dữ liệu JSON.', 'warning');
+      openAdminLoginModal();
+      return;
+    }
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -6830,6 +6841,10 @@ Trả về JSON đúng cấu trúc:
 
     const useDirectKey = Boolean(key);
     const headers = { 'Content-Type': 'application/json' };
+    if (!useDirectKey && adminSession && adminSession.token) {
+      headers.Authorization = `Bearer ${adminSession.token}`;
+      if (adminScopeActive) headers['X-Admin-Scope'] = '1';
+    }
     if (useDirectKey) {
       headers['x-goog-api-key'] = key;
     }
@@ -7028,7 +7043,13 @@ Yêu cầu: 10 từ vựng mới ở "vocab", 1 điểm ngữ pháp mới ở "g
 
     setButtonLoading(btn, true, '⏳ Đang cập nhật từ Gemini...');
     try {
-      const result = await callGeminiJSON({ prompt, useGrounding: apiConfig.useGrounding });
+      adminScopeActive = true;
+      let result;
+      try {
+        result = await callGeminiJSON({ prompt, useGrounding: apiConfig.useGrounding });
+      } finally {
+        adminScopeActive = false;
+      }
       const bucket = ensureCustomBucket(lvl);
       const existingVocabSet = new Set(data.vocab.map((v) => v.hanzi));
       const existingGramSet = new Set(data.grammar.map((g) => g.title));
@@ -7427,7 +7448,17 @@ Trả lời súc tích, dễ nhớ.`;
     });
 
     $('btn-export-json')?.addEventListener('click', exportLearningData);
-    $('btn-import-json')?.addEventListener('click', () => $('input-import-json')?.click());
+    $('btn-admin-export-json')?.addEventListener('click', exportLearningData);
+    const triggerImport = () => {
+      if (!isAdmin()) {
+        showToast('Chỉ Admin mới có quyền nhập dữ liệu JSON.', 'warning');
+        openAdminLoginModal();
+        return;
+      }
+      $('input-import-json')?.click();
+    };
+    $('btn-import-json')?.addEventListener('click', triggerImport);
+    $('btn-admin-import-json')?.addEventListener('click', triggerImport);
     $('input-import-json')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       if (file) importLearningData(file);
