@@ -3695,6 +3695,7 @@ const HSK_EXTRA_VOCAB = {
 
   const STATE_KEY = 'hsk_hub_state_v1';
   const API_CONFIG_KEY = 'hsk_hub_api_config_v1';
+  const DEFAULT_PROXY_URL = '';
   const DAY_MS = 86400000;
 
   // --------------------------------------------------------------------------
@@ -4178,7 +4179,7 @@ const HSK_EXTRA_VOCAB = {
   }
 
   function loadApiConfig() {
-    const base = { apiKey: '', model: 'gemini-2.5-flash', useGrounding: true };
+    const base = { apiKey: '', proxyUrl: '', model: 'gemini-2.5-flash', useGrounding: true };
     try {
       const raw = localStorage.getItem(API_CONFIG_KEY);
       if (!raw) return base;
@@ -4186,6 +4187,7 @@ const HSK_EXTRA_VOCAB = {
       if (!parsed || typeof parsed !== 'object') return base;
       return {
         apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
+        proxyUrl: typeof parsed.proxyUrl === 'string' ? parsed.proxyUrl.trim() : '',
         model:
           parsed.model === 'gemini-2.5-pro' || parsed.model === 'gemini-2.5-flash'
             ? parsed.model
@@ -4196,6 +4198,20 @@ const HSK_EXTRA_VOCAB = {
     } catch (e) {
       return base;
     }
+  }
+
+  function getEffectiveProxyUrl(overrideProxy) {
+    const raw =
+      overrideProxy !== undefined
+        ? overrideProxy
+        : apiConfig.proxyUrl || DEFAULT_PROXY_URL || '';
+    return String(raw || '').trim().replace(/\/+$/, '');
+  }
+
+  function hasAiCredentials(overrideKey, overrideProxy) {
+    const key = (overrideKey !== undefined ? overrideKey : apiConfig.apiKey || '').trim();
+    const proxy = getEffectiveProxyUrl(overrideProxy);
+    return Boolean(key || proxy);
   }
 
   function saveApiConfig() {
@@ -4547,12 +4563,13 @@ const HSK_EXTRA_VOCAB = {
 
     const dot = $('api-status-dot');
     if (dot) {
-      const connected = Boolean(apiConfig.apiKey);
+      const connected = hasAiCredentials();
+      const viaProxy = !String(apiConfig.apiKey || '').trim() && Boolean(getEffectiveProxyUrl());
       dot.classList.toggle('connected', connected);
       dot.classList.toggle('disconnected', !connected);
       dot.title = connected
-        ? `Đã cấu hình Gemini (${apiConfig.model})`
-        : 'Chưa cấu hình Gemini API Key';
+        ? `Đã cấu hình Gemini (${apiConfig.model}${viaProxy ? ' · qua Proxy' : ''})`
+        : 'Chưa cấu hình Gemini API Key hoặc Proxy';
     }
   }
 
@@ -6193,10 +6210,10 @@ const HSK_EXTRA_VOCAB = {
     session.summary = null;
     session.reflexLimit = Number.isFinite(reflexLimit) ? reflexLimit : 30;
     session.autoSpeak = autoSpeak;
-    session.isDemo = !apiConfig.apiKey;
+    session.isDemo = !hasAiCredentials();
     chatHintsOpen = false;
 
-    if (!apiConfig.apiKey) {
+    if (!hasAiCredentials()) {
       const opener = customTopic
         ? {
             hanzi: `你好！我们来聊聊“${customTopic}”吧。你最近怎么样？`,
@@ -6314,7 +6331,7 @@ Trả về JSON đúng cấu trúc sau:
     saveState();
 
     // Offline Demo mode fallback
-    if (!apiConfig.apiKey || session.isDemo) {
+    if (!hasAiCredentials() || session.isDemo) {
       const scenario =
         CHAT_SCENARIOS.find((s) => s.id === session.scenarioId) || CHAT_SCENARIOS[0];
       const userTurnCount = session.messages.filter((m) => m.role === 'user').length;
@@ -6437,7 +6454,7 @@ Trả về JSON đúng cấu trúc:
         )
       : null;
 
-    if (!apiConfig.apiKey || session.isDemo) {
+    if (!hasAiCredentials() || session.isDemo) {
       session.summary = {
         userTurns: userMsgs.length,
         avgReflexSec,
@@ -6567,17 +6584,26 @@ Trả về JSON đúng cấu trúc:
   }
 
   function parseGeminiErrorMessage(status, rawText) {
-    if (status === 400) return 'Yêu cầu Gemini API không hợp lệ (HTTP 400).';
-    if (status === 401 || status === 403) {
-      return 'API Key không hợp lệ hoặc không có quyền truy cập (HTTP 401/403). Vui lòng kiểm tra lại.';
-    }
-    if (status === 404) return 'Không tìm thấy model Gemini đã chọn (HTTP 404).';
-    if (status === 429) return 'Đã vượt giới hạn lượt gọi Gemini API (HTTP 429). Vui lòng thử lại sau.';
+    let apiMsg = '';
     try {
       const errObj = JSON.parse(rawText);
-      const msg = errObj?.error?.message;
-      if (msg) return `Lỗi Gemini API (${status}): ${msg}`;
+      apiMsg = String(errObj?.error?.message || '').trim();
     } catch (_) {}
+
+    if (status === 400) {
+      return apiMsg
+        ? `Yêu cầu Gemini API không hợp lệ (HTTP 400): ${apiMsg}`
+        : 'Yêu cầu Gemini API không hợp lệ (HTTP 400).';
+    }
+    if (status === 401 || status === 403) {
+      return apiMsg
+        ? `Không có quyền truy cập Gemini / Proxy (HTTP ${status}): ${apiMsg}`
+        : `API Key không hợp lệ hoặc không có quyền truy cập (HTTP ${status}). Vui lòng kiểm tra lại.`;
+    }
+    if (status === 404) return 'Không tìm thấy model hoặc đường dẫn Gemini đã chọn (HTTP 404).';
+    if (status === 413) return 'Nội dung gửi lên vượt quá giới hạn kích thước cho phép (HTTP 413).';
+    if (status === 429) return 'Đã vượt giới hạn lượt gọi Gemini API (HTTP 429). Vui lòng thử lại sau.';
+    if (apiMsg) return `Lỗi Gemini API (${status}): ${apiMsg}`;
     return `Lỗi kết nối Gemini API (HTTP ${status}).`;
   }
 
@@ -6593,19 +6619,28 @@ Trả về JSON đúng cấu trúc:
     return clean;
   }
 
-  async function postGemini(payload, overrideKey, overrideModel) {
+  async function postGemini(payload, overrideKey, overrideModel, overrideProxy) {
     const key = (overrideKey !== undefined ? overrideKey : apiConfig.apiKey || '').trim();
+    const proxyUrl = getEffectiveProxyUrl(overrideProxy);
     const model = overrideModel || apiConfig.model || 'gemini-2.5-flash';
-    if (!key) {
-      throw new Error('Bạn chưa nhập Gemini API Key. Hãy mở "Cấu hình API" để thêm key.');
+
+    if (!key && !proxyUrl) {
+      throw new Error('Bạn chưa nhập Proxy URL hoặc Gemini API Key. Hãy mở "Gemini AI" ở góc trên để cấu hình.');
     }
 
-    const res = await fetch(getGeminiEndpoint(model), {
+    const useDirectKey = Boolean(key);
+    const endpoint = useDirectKey
+      ? getGeminiEndpoint(model)
+      : `${proxyUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (useDirectKey) {
+      headers['x-goog-api-key'] = key;
+    }
+
+    const res = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': key,
-      },
+      headers,
       body: JSON.stringify(payload),
     });
 
@@ -6613,7 +6648,13 @@ Trả về JSON đúng cấu trúc:
     return { ok: res.ok, status: res.status, rawText };
   }
 
-  async function callGeminiJSON({ prompt, useGrounding = apiConfig.useGrounding, overrideKey, overrideModel }) {
+  async function callGeminiJSON({
+    prompt,
+    useGrounding = apiConfig.useGrounding,
+    overrideKey,
+    overrideModel,
+    overrideProxy,
+  }) {
     const basePayload = {
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
@@ -6626,7 +6667,7 @@ Trả về JSON đúng cấu trúc:
       ? { ...basePayload, tools: [{ google_search: {} }] }
       : basePayload;
 
-    let res = await postGemini(attemptPayload, overrideKey, overrideModel);
+    let res = await postGemini(attemptPayload, overrideKey, overrideModel, overrideProxy);
 
     // Automatic fallback retry WITHOUT tools if Grounding + JSON causes 400/404/unsupported
     if (
@@ -6636,7 +6677,7 @@ Trả về JSON đúng cấu trúc:
         res.status === 404 ||
         /tool|grounding|google_search|unsupported/i.test(res.rawText))
     ) {
-      res = await postGemini(basePayload, overrideKey, overrideModel);
+      res = await postGemini(basePayload, overrideKey, overrideModel, overrideProxy);
     }
 
     if (!res.ok) {
@@ -7059,15 +7100,23 @@ Trả lời súc tích, dễ nhớ.`;
   function openApiModal() {
     const modal = $('modal-api');
     if (!modal) return;
+    if ($('input-proxy-url')) {
+      $('input-proxy-url').value = apiConfig.proxyUrl || DEFAULT_PROXY_URL || '';
+    }
     if ($('input-gemini-key')) $('input-gemini-key').value = apiConfig.apiKey || '';
     if ($('select-gemini-model')) $('select-gemini-model').value = apiConfig.model || 'gemini-2.5-flash';
     if ($('checkbox-use-grounding')) {
       $('checkbox-use-grounding').checked = Boolean(apiConfig.useGrounding);
     }
     if ($('api-test-status')) {
-      $('api-test-status').textContent = apiConfig.apiKey
-        ? `Đang lưu key cho model ${apiConfig.model}.`
-        : 'Chưa cấu hình API Key.';
+      const effectiveProxy = getEffectiveProxyUrl();
+      if (apiConfig.apiKey) {
+        $('api-test-status').textContent = `Đang dùng API Key cá nhân (${apiConfig.model}).`;
+      } else if (effectiveProxy) {
+        $('api-test-status').textContent = `Đang kết nối qua Cloudflare Proxy (${apiConfig.model}).`;
+      } else {
+        $('api-test-status').textContent = 'Chưa cấu hình Proxy URL hoặc API Key.';
+      }
       $('api-test-status').className = 'api-test-status';
     }
     modal.classList.remove('hidden');
@@ -7079,15 +7128,16 @@ Trả lời súc tích, dễ nhớ.`;
   }
 
   async function testApiConnection() {
+    const proxyUrl = ($('input-proxy-url')?.value || '').trim().replace(/\/+$/, '');
     const key = ($('input-gemini-key')?.value || '').trim();
     const model = $('select-gemini-model')?.value || 'gemini-2.5-flash';
     const useGrounding = Boolean($('checkbox-use-grounding')?.checked);
     const statusEl = $('api-test-status');
     const btn = $('btn-test-api');
 
-    if (!key) {
+    if (!key && !proxyUrl && !DEFAULT_PROXY_URL) {
       if (statusEl) {
-        statusEl.textContent = 'Vui lòng nhập API Key trước khi kiểm tra.';
+        statusEl.textContent = 'Vui lòng nhập Cloudflare Worker Proxy URL hoặc Gemini API Key trước khi kiểm tra.';
         statusEl.className = 'api-test-status error';
       }
       return;
@@ -7095,7 +7145,9 @@ Trả lời súc tích, dễ nhớ.`;
 
     setButtonLoading(btn, true, '⏳ Đang kiểm tra...');
     if (statusEl) {
-      statusEl.textContent = 'Đang kết nối tới Gemini API...';
+      statusEl.textContent = key
+        ? 'Đang kết nối trực tiếp tới Gemini API...'
+        : 'Đang kết nối qua Cloudflare Worker Proxy...';
       statusEl.className = 'api-test-status';
     }
 
@@ -7105,12 +7157,14 @@ Trả lời súc tích, dễ nhớ.`;
         useGrounding,
         overrideKey: key,
         overrideModel: model,
+        overrideProxy: proxyUrl || DEFAULT_PROXY_URL || '',
       });
       if (statusEl) {
-        statusEl.textContent = `✅ Kết nối thành công (${model})! Phản hồi: ${res.greeting || 'OK'}`;
+        const modeLabel = key ? model : `${model} · qua Proxy`;
+        statusEl.textContent = `✅ Kết nối thành công (${modeLabel})! Phản hồi: ${res.greeting || 'OK'}`;
         statusEl.className = 'api-test-status success';
       }
-      showToast('Kết nối Gemini API thành công!', 'success');
+      showToast('Kết nối Gemini AI thành công!', 'success');
     } catch (err) {
       if (statusEl) {
         statusEl.textContent = `❌ ${err.message}`;
@@ -7171,25 +7225,27 @@ Trả lời súc tích, dễ nhớ.`;
 
     $('btn-test-api')?.addEventListener('click', testApiConnection);
     $('btn-save-api')?.addEventListener('click', () => {
+      apiConfig.proxyUrl = ($('input-proxy-url')?.value || '').trim().replace(/\/+$/, '');
       apiConfig.apiKey = ($('input-gemini-key')?.value || '').trim();
       apiConfig.model = $('select-gemini-model')?.value || 'gemini-2.5-flash';
       apiConfig.useGrounding = Boolean($('checkbox-use-grounding')?.checked);
       saveApiConfig();
       renderHeaderControls();
       closeApiModal();
-      showToast('Đã lưu cấu hình Gemini API.', 'success');
+      showToast('Đã lưu cấu hình Gemini AI.', 'success');
     });
 
     $('btn-clear-api')?.addEventListener('click', () => {
-      apiConfig = { apiKey: '', model: 'gemini-2.5-flash', useGrounding: true };
+      apiConfig = { apiKey: '', proxyUrl: '', model: 'gemini-2.5-flash', useGrounding: true };
       localStorage.removeItem(API_CONFIG_KEY);
+      if ($('input-proxy-url')) $('input-proxy-url').value = DEFAULT_PROXY_URL || '';
       if ($('input-gemini-key')) $('input-gemini-key').value = '';
       if ($('api-test-status')) {
-        $('api-test-status').textContent = 'Đã xóa API Key.';
+        $('api-test-status').textContent = 'Đã xóa cấu hình tùy chỉnh.';
         $('api-test-status').className = 'api-test-status';
       }
       renderHeaderControls();
-      showToast('Đã xóa API Key khỏi trình duyệt.', 'info');
+      showToast('Đã xóa API Key và Proxy URL khỏi trình duyệt.', 'info');
     });
 
     // Level Switcher
