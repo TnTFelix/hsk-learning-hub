@@ -67,6 +67,16 @@
       deletedMistakeIds: {},
       customContent: {},
       chatSessions: {},
+      libraryBookmarks: {},
+      libraryRead: {},
+      contract: {
+        weeklyMinutesGoal: 100,
+        weeklyDaysGoal: 5,
+        focusSkill: 'balanced',
+        note: '',
+        updatedAt: 0,
+      },
+      journals: [],
       updatedAt: 0,
     };
   }
@@ -224,6 +234,29 @@
         parsed.chatSessions && typeof parsed.chatSessions === 'object'
           ? parsed.chatSessions
           : {},
+      libraryBookmarks:
+        parsed.libraryBookmarks && typeof parsed.libraryBookmarks === 'object' && !Array.isArray(parsed.libraryBookmarks)
+          ? parsed.libraryBookmarks
+          : {},
+      libraryRead:
+        parsed.libraryRead && typeof parsed.libraryRead === 'object' && !Array.isArray(parsed.libraryRead)
+          ? parsed.libraryRead
+          : {},
+      contract:
+        parsed.contract && typeof parsed.contract === 'object'
+          ? {
+              weeklyMinutesGoal: Math.min(1200, Math.max(15, Number(parsed.contract.weeklyMinutesGoal) || 100)),
+              weeklyDaysGoal: Math.min(7, Math.max(1, Number(parsed.contract.weeklyDaysGoal) || 5)),
+              focusSkill: String(parsed.contract.focusSkill || 'balanced').slice(0, 32),
+              note: String(parsed.contract.note || '').slice(0, 280),
+              updatedAt: Number(parsed.contract.updatedAt) || 0,
+            }
+          : base.contract,
+      journals: Array.isArray(parsed.journals)
+        ? parsed.journals
+            .filter((j) => j && typeof j === 'object' && String(j.text || '').trim())
+            .slice(0, 60)
+        : [],
       updatedAt: Number(parsed.updatedAt) || 0,
     };
   }
@@ -375,6 +408,39 @@
         ...(remote.notifications?.dismissedIds || {}),
       },
     };
+
+    // Library bookmarks & read union
+    out.libraryBookmarks = {
+      ...(remote.libraryBookmarks || {}),
+      ...(local.libraryBookmarks || {}),
+    };
+    out.libraryRead = {};
+    [local.libraryRead, remote.libraryRead].forEach((src) => {
+      Object.entries(src || {}).forEach(([k, v]) => {
+        if (!v) return;
+        const ts = Number(v) || 1;
+        out.libraryRead[k] = Math.max(Number(out.libraryRead[k]) || 0, ts);
+      });
+    });
+
+    // Learning Contract (prefer newer updatedAt)
+    const lContractTs = Number(local.contract?.updatedAt) || 0;
+    const rContractTs = Number(remote.contract?.updatedAt) || 0;
+    out.contract = lContractTs >= rContractTs ? { ...local.contract } : { ...remote.contract };
+
+    // Learning Journals (union by id, newest first, max 60)
+    const journalMap = new Map();
+    [...(remote.journals || []), ...(local.journals || [])].forEach((j) => {
+      if (!j || !j.text) return;
+      const key = String(j.id || `${j.dateKey}-${j.text.slice(0, 20)}`);
+      const prev = journalMap.get(key);
+      if (!prev || (Number(j.createdAt) || 0) >= (Number(prev.createdAt) || 0)) {
+        journalMap.set(key, { ...j, id: key });
+      }
+    });
+    out.journals = Array.from(journalMap.values())
+      .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+      .slice(0, 60);
 
     // Streak
     const lDate = local.streak?.lastStudyDate || '';
@@ -856,6 +922,80 @@
       .map((n) => ({ ...n, read: Boolean(readIds[n.id]) }));
   }
 
+  function computeRecoveryPlan(rawState, levelData, nowMs = Date.now()) {
+    const st = normalizeStateObject(rawState);
+    const vocabList = Array.isArray(levelData?.vocab) ? levelData.vocab : [];
+    const dueIds = vocabList
+      .filter((v) => {
+        const rec = st.srs[v.id];
+        return rec && (rec.level === 'forgot' || (Number(rec.nextReview) || 0) <= nowMs);
+      })
+      .map((v) => v.id);
+
+    const lastDateStr = st.streak?.lastStudyDate || null;
+    const logDates = Object.keys(st.studyLog || {}).sort();
+    const effectiveLast = lastDateStr || (logDates.length ? logDates[logDates.length - 1] : null);
+    let gapDays = 0;
+    if (effectiveLast) {
+      const lastTs = Date.parse(`${effectiveLast}T00:00:00`);
+      if (Number.isFinite(lastTs)) {
+        gapDays = Math.max(0, Math.floor((nowMs - lastTs) / DAY_MS));
+      }
+    }
+
+    const totalDue = dueIds.length;
+    const needed = gapDays >= 3 || totalDue >= 25;
+    const recommendedBatchSize = Math.min(12, Math.max(5, totalDue || 8));
+    const batchVocabIds = dueIds.slice(0, recommendedBatchSize);
+
+    let message = 'Bạn đang giữ nhịp học đều đặn — tiếp tục với lô ôn tập hôm nay.';
+    if (gapDays >= 3 && totalDue > 0) {
+      message = `Chào mừng bạn quay lại sau ${gapDays} ngày nghỉ! Không cần học bù hết ${totalDue} thẻ cùng lúc — hãy ôn nhẹ nhàng ${batchVocabIds.length} từ cốt lõi trước để lấy lại nhịp.`;
+    } else if (gapDays >= 3) {
+      message = `Chào mừng bạn quay lại sau ${gapDays} ngày! Hôm nay chỉ cần 10 phút ôn 1 bài ngắn hoặc 1 điểm ngữ pháp quen thuộc là đủ.`;
+    } else if (totalDue >= 25) {
+      message = `Bạn đang có ${totalDue} thẻ đến hạn. Hệ thống chia nhỏ thành lô ${batchVocabIds.length} thẻ nhẹ nhàng để bạn không bị quá tải.`;
+    }
+
+    return {
+      needed,
+      gapDays,
+      totalDue,
+      recommendedBatchSize,
+      batchVocabIds,
+      message,
+    };
+  }
+
+  function computeWeaknessSummary(rawState) {
+    const st = normalizeStateObject(rawState);
+    const categories = {
+      listening: { key: 'listening', label: 'Nghe hiểu', count: 0, targetTab: 'listening' },
+      reading: { key: 'reading', label: 'Đọc hiểu', count: 0, targetTab: 'news' },
+      writing: { key: 'writing', label: 'Viết & Chữ Hán', count: 0, targetTab: 'writinglab' },
+      grammar: { key: 'grammar', label: 'Ngữ pháp', count: 0, targetTab: 'grammar' },
+      word_order: { key: 'word_order', label: 'Trật tự câu', count: 0, targetTab: 'writinglab' },
+      confusable: { key: 'confusable', label: 'Từ dễ nhầm', count: 0, targetTab: 'grammar' },
+      vocab: { key: 'vocab', label: 'Từ vựng', count: 0, targetTab: 'flashcards' },
+    };
+
+    (st.mistakes || []).forEach((m) => {
+      const cat = classifyMistake(m);
+      const bucket = categories[cat] || categories.vocab;
+      bucket.count += Math.max(1, Number(m.wrongCount) || 1);
+    });
+
+    const ranked = Object.values(categories)
+      .filter((c) => c.count > 0)
+      .sort((a, b) => b.count - a.count);
+
+    return {
+      totalMistakes: (st.mistakes || []).length,
+      ranked,
+      topWeakness: ranked[0] || null,
+    };
+  }
+
   return {
     DAY_MS,
     SRS_FACETS,
@@ -876,5 +1016,7 @@
     computeDailyPlan,
     computeSkillAnalytics,
     buildNotifications,
+    computeRecoveryPlan,
+    computeWeaknessSummary,
   };
 });

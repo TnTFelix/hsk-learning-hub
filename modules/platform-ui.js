@@ -35,6 +35,12 @@
   let pinyinSection = 'tones';
   let pinyinDrillAnswers = {};
   let pinyinSpeed = 1.0;
+  let libraryCategory = 'all';
+  let libraryLevelFilter = 'all';
+  let libraryFilterMode = 'all';
+  let librarySearch = '';
+  let publishedKnowledgeItems = [];
+  let listeningIsPlaying = false;
 
   const $ = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 
@@ -179,6 +185,100 @@
           </div>
         </button>
       </div>
+      ${(() => {
+        const rec = typeof root.HSKCore.computeRecoveryPlan === 'function'
+          ? root.HSKCore.computeRecoveryPlan(state, levelData)
+          : null;
+        if (!rec || !rec.needed) return '';
+        return `
+          <div class="card recovery-card">
+            <div>
+              <span class="pill-badge">🌱 Kế hoạch quay lại nhẹ nhàng</span>
+              <p style="margin:0.45rem 0 0;">${esc(rec.message)}</p>
+            </div>
+            <button type="button" id="btn-start-recovery-batch" class="btn btn-jade btn-sm">
+              ▶ Ôn nhẹ ${rec.recommendedBatchSize} thẻ ngay
+            </button>
+          </div>
+        `;
+      })()}
+      ${(() => {
+        const contract = state.contract || { weeklyMinutesGoal: 100, weeklyDaysGoal: 5, focusSkill: 'balanced', note: '' };
+        const journals = Array.isArray(state.journals) ? state.journals : [];
+        const journalHtml = journals.length
+          ? journals
+              .slice(0, 5)
+              .map(
+                (j) => `
+              <div class="journal-item">
+                <div>
+                  <span class="pill-badge">${esc(j.dateKey || '')}</span>
+                  ${(j.tags || []).map((t) => `<span class="admin-stat-chip">#${esc(t)}</span>`).join('')}
+                  <p style="margin:0.35rem 0 0;">${esc(j.text)}</p>
+                </div>
+                <button type="button" class="btn-icon" data-del-journal="${esc(j.id)}" title="Xóa ghi chú" aria-label="Xóa ghi chú">✕</button>
+              </div>
+            `
+              )
+              .join('')
+          : '<p class="muted-meta" style="margin:0.5rem 0 0;">Chưa có ghi chú nào. Hãy viết 1–2 câu về điều bạn vừa hiểu hôm nay.</p>';
+        return `
+          <div class="commitment-grid">
+            <section class="card contract-card" aria-label="Cam kết học tập">
+              <div class="unit-sec-head">
+                <h3 class="section-heading">📜 Cam kết học tập (Learning Contract)</h3>
+                <span class="pill-badge">Không áp lực streak</span>
+              </div>
+              <div class="mock-config-grid">
+                <div class="form-field">
+                  <label for="contract-weekly-mins">Phút / tuần</label>
+                  <input type="number" id="contract-weekly-mins" class="form-input" min="15" max="1200" value="${Number(contract.weeklyMinutesGoal) || 100}" />
+                </div>
+                <div class="form-field">
+                  <label for="contract-weekly-days">Ngày / tuần</label>
+                  <select id="contract-weekly-days" class="form-select">
+                    ${[2, 3, 4, 5, 6, 7].map((d) => `<option value="${d}" ${Number(contract.weeklyDaysGoal) === d ? 'selected' : ''}>${d} ngày/tuần</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="contract-focus-skill">Trọng tâm tuần này</label>
+                  <select id="contract-focus-skill" class="form-select">
+                    <option value="balanced" ${contract.focusSkill === 'balanced' ? 'selected' : ''}>Cân bằng 4 kỹ năng</option>
+                    <option value="pinyin" ${contract.focusSkill === 'pinyin' ? 'selected' : ''}>Pinyin &amp; Phát âm</option>
+                    <option value="vocab" ${contract.focusSkill === 'vocab' ? 'selected' : ''}>Từ vựng &amp; SRS</option>
+                    <option value="listening" ${contract.focusSkill === 'listening' ? 'selected' : ''}>Nghe hiểu</option>
+                    <option value="speaking" ${contract.focusSkill === 'speaking' ? 'selected' : ''}>Giao tiếp</option>
+                    <option value="reading" ${contract.focusSkill === 'reading' ? 'selected' : ''}>Đọc &amp; Ngữ pháp</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-field">
+                <label for="contract-note">Lý do &amp; lời nhắn cho chính mình</label>
+                <input type="text" id="contract-note" class="form-input" maxlength="280" placeholder="Ví dụ: Học đều 20 phút mỗi tối để đọc hiểu tài liệu công việc..." value="${esc(contract.note || '')}" />
+              </div>
+              <div>
+                <button type="button" id="btn-save-contract" class="btn btn-primary btn-sm">💾 Lưu cam kết tuần</button>
+              </div>
+            </section>
+
+            <section class="card journal-card" aria-label="Nhật ký học tập">
+              <div class="unit-sec-head">
+                <h3 class="section-heading">📓 Nhật ký học tập (Learning Journal)</h3>
+                <span class="pill-badge">${journals.length} ghi chú</span>
+              </div>
+              <div class="form-field">
+                <label for="journal-input" class="sr-only">Nội dung nhật ký</label>
+                <textarea id="journal-input" class="essay-textarea" rows="2" maxlength="600" placeholder="Hôm nay bạn vừa hiểu rõ cấu trúc hoặc từ nào? Ghi nhanh tại đây..."></textarea>
+              </div>
+              <div class="toolbar-group" style="margin-bottom:0.65rem;">
+                <input type="text" id="journal-tags" class="form-input" style="flex:1 1 160px;" placeholder="Thẻ gắn (vd: Ngữ pháp, Thanh 3)" />
+                <button type="button" id="btn-add-journal" class="btn btn-jade btn-sm">✍️ Lưu nhật ký</button>
+              </div>
+              <div class="journal-list">${journalHtml}</div>
+            </section>
+          </div>
+        `;
+      })()}
     `;
   }
 
@@ -1021,6 +1121,9 @@
             🔊 Nghe phát âm (${listeningSpeed}x)
           </button>
           <button type="button" id="btn-ls-stop" class="btn btn-outline btn-sm">⏹ Dừng</button>
+          <div id="ls-waveform" class="audio-waveform ${listeningIsPlaying ? 'is-playing' : ''}" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
         </div>
 
         <div id="ls-transcript-box" class="listening-transcript ${listeningShowTranscript ? '' : 'hidden'}">
@@ -1385,6 +1488,28 @@
             🤖 AI đề xuất kế hoạch 7 ngày
           </button>
         </div>
+        ${(() => {
+          const wSummary = typeof root.HSKCore.computeWeaknessSummary === 'function'
+            ? root.HSKCore.computeWeaknessSummary(state)
+            : { totalMistakes: 0, ranked: [] };
+          if (!wSummary.ranked.length) {
+            return '<p class="muted-meta" style="margin-top:0.65rem;">🎯 Theo dõi điểm yếu (Weakness Tracker): chưa có lỗi sai tồn đọng ở cấp độ hiện tại.</p>';
+          }
+          return `
+            <div class="weakness-list">
+              ${wSummary.ranked
+                .map(
+                  (w) => `
+                <div class="weakness-row">
+                  <span><strong>${esc(w.label)}</strong> · ${w.count} lượt sai</span>
+                  <button type="button" class="btn btn-outline btn-xs" data-weakness-go="${esc(w.targetTab)}">Luyện ngay →</button>
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+          `;
+        })()}
         <div id="ai-study-coach-slot" class="ai-tutor-slot hidden"></div>
       </div>
     `;
@@ -1399,6 +1524,166 @@
         })
         .catch(() => {});
     }
+  }
+
+  // --------------------------------------------------------------------------
+  // 6B. Knowledge Library (Phase 2)
+  // --------------------------------------------------------------------------
+  function setPublishedKnowledge(items) {
+    publishedKnowledgeItems = Array.isArray(items) ? items : [];
+    renderKnowledgeLibraryPanel();
+  }
+
+  function renderKnowledgeLibraryPanel() {
+    const rootEl = $('library-root');
+    if (!rootEl || !bridge) return;
+    const state = bridge.getState();
+    const bookmarks = state.libraryBookmarks || {};
+    const readMap = state.libraryRead || {};
+    const baseItems = Array.isArray(root.HSK_KNOWLEDGE_DATA) ? root.HSK_KNOWLEDGE_DATA : [];
+    const seenIds = new Set(baseItems.map((i) => i.id));
+    const merged = [
+      ...baseItems,
+      ...(publishedKnowledgeItems || []).filter((i) => i && i.id && !seenIds.has(i.id)),
+    ];
+
+    const kw = librarySearch.trim().toLowerCase();
+    const filtered = merged.filter((item) => {
+      if (libraryCategory !== 'all' && item.category !== libraryCategory) return false;
+      if (libraryLevelFilter !== 'all' && Number(item.level) !== Number(libraryLevelFilter)) return false;
+      if (libraryFilterMode === 'bookmarked' && !bookmarks[item.id]) return false;
+      if (libraryFilterMode === 'read' && !readMap[item.id]) return false;
+      if (kw) {
+        const hay = `${item.title || ''} ${item.hanzi || ''} ${item.pinyin || ''} ${item.summary || ''} ${item.content || ''} ${(item.tags || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+
+    const catTabs = [
+      { id: 'all', label: `Tất cả (${merged.length})` },
+      { id: 'language', label: '🗣️ Ngôn ngữ & Thành ngữ' },
+      { id: 'hsk', label: '📘 Kiến thức HSK 3.0' },
+      { id: 'culture', label: '🏮 Văn hóa Trung Hoa' },
+      { id: 'resources', label: '🔗 Tài nguyên mở' },
+    ];
+    const catNameMap = {
+      language: 'Ngôn ngữ',
+      hsk: 'HSK 3.0',
+      culture: 'Văn hóa',
+      resources: 'Tài nguyên mở',
+    };
+
+    const cardsHtml = filtered.length
+      ? filtered
+          .map((item) => {
+            const isBookmarked = Boolean(bookmarks[item.id]);
+            const isRead = Boolean(readMap[item.id]);
+            const exHtml = (item.examples || [])
+              .map(
+                (ex) => `
+              <div class="kl-example-box">
+                <div>
+                  <div class="hanzi-sm" lang="zh-CN">${esc(ex.hanzi)}</div>
+                  ${ex.pinyin ? `<div class="muted-meta pinyin-toggleable">${esc(ex.pinyin)}</div>` : ''}
+                  ${ex.meaning ? `<div class="muted-meta">${esc(ex.meaning)}</div>` : ''}
+                </div>
+                <button type="button" class="btn btn-outline btn-xs" data-kl-speak="${esc(ex.hanzi)}">🔊</button>
+              </div>
+            `
+              )
+              .join('');
+
+            const relHtml = (item.relatedVocab || []).length
+              ? `<div class="kl-related-row">
+                  ${item.relatedVocab
+                    .map(
+                      (rv) => `
+                    <button type="button" class="btn btn-outline btn-xs" data-kl-save-vocab="${esc(rv.hanzi)}|${esc(rv.pinyin || '')}|${esc(rv.meaning || '')}|${Number(item.level) || 1}" title="Lưu vào Bộ từ cá nhân">
+                      ➕ ${esc(rv.hanzi)} (${esc(rv.meaning || '')})
+                    </button>
+                  `
+                    )
+                    .join('')}
+                </div>`
+              : '';
+
+            const srcUrlHtml =
+              item.sourceUrl && /^https?:\/\//i.test(item.sourceUrl)
+                ? ` · <a href="${esc(item.sourceUrl)}" target="_blank" rel="noopener noreferrer">Nguồn tham khảo ↗</a>`
+                : '';
+
+            return `
+              <article class="card library-card">
+                <div class="unit-card-head">
+                  <div style="display:flex;flex-wrap:wrap;gap:0.35rem;align-items:center;">
+                    <span class="pill-badge">${esc(catNameMap[item.category] || item.category)}</span>
+                    <span class="pill-badge">HSK ${Number(item.level) || 1}</span>
+                  </div>
+                  <div style="display:flex;gap:0.35rem;">
+                    <button type="button" class="btn ${isBookmarked ? 'btn-primary' : 'btn-outline'} btn-xs" data-kl-bookmark="${esc(item.id)}">
+                      ${isBookmarked ? '⭐ Đã lưu' : '☆ Lưu'}
+                    </button>
+                    <button type="button" class="btn ${isRead ? 'btn-jade' : 'btn-outline'} btn-xs" data-kl-read="${esc(item.id)}">
+                      ${isRead ? '✅ Đã đọc' : '○ Đánh dấu đọc'}
+                    </button>
+                  </div>
+                </div>
+                <h3 class="unit-title" style="margin:0.35rem 0 0.25rem;">${esc(item.title)}</h3>
+                ${
+                  item.hanzi
+                    ? `<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+                        <strong class="hanzi-sm" lang="zh-CN">${esc(item.hanzi)}</strong>
+                        ${item.pinyin ? `<span class="muted-meta pinyin-toggleable">${esc(item.pinyin)}</span>` : ''}
+                        <button type="button" class="btn btn-outline btn-xs" data-kl-speak="${esc(item.hanzi)}">🔊 Nghe</button>
+                      </div>`
+                    : ''
+                }
+                <p style="margin:0 0 0.4rem;"><strong>${esc(item.summary)}</strong></p>
+                <p class="muted-meta" style="margin:0 0 0.55rem;">${esc(item.content)}</p>
+                ${exHtml}
+                ${relHtml}
+                <div class="kl-source-foot muted-meta">
+                  📚 Nguồn: ${esc(item.source || 'Biên soạn HSK Hub')}${srcUrlHtml}
+                </div>
+              </article>
+            `;
+          })
+          .join('')
+      : '<div class="card"><p class="muted-meta">Không tìm thấy mục kiến thức phù hợp bộ lọc hiện tại.</p></div>';
+
+    rootEl.innerHTML = `
+      <div class="card" style="padding:1rem 1.1rem; margin-bottom:1rem;">
+        <div class="unit-sec-head">
+          <div>
+            <h2 class="section-heading" style="margin:0;">📚 Thư viện Kiến thức Trung Hoa &amp; HSK 3.0</h2>
+            <p class="muted-meta" style="margin:0.25rem 0 0;">Thành ngữ, phân biệt từ đồng nghĩa, chiến lược HSK, văn hóa Trung Hoa và nguồn học mở tin cậy.</p>
+          </div>
+          <span class="pill-badge">${filtered.length}/${merged.length} mục</span>
+        </div>
+        <div class="pinyin-subtabs" role="tablist" aria-label="Danh mục Thư viện">
+          ${catTabs
+            .map(
+              (t) =>
+                `<button type="button" class="btn ${libraryCategory === t.id ? 'btn-primary' : 'btn-outline'} btn-sm" data-kl-cat="${esc(t.id)}">${esc(t.label)}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="toolbar-group" style="flex-wrap:wrap;">
+          <input type="search" id="kl-search-input" class="form-input" style="flex:1 1 200px;" placeholder="Tìm thành ngữ, từ đồng nghĩa, văn hóa..." value="${esc(librarySearch)}" />
+          <select id="kl-level-select" class="form-select" aria-label="Lọc theo cấp độ HSK">
+            <option value="all" ${libraryLevelFilter === 'all' ? 'selected' : ''}>Tất cả cấp HSK</option>
+            ${[1, 2, 3, 4, 5, 6].map((l) => `<option value="${l}" ${String(libraryLevelFilter) === String(l) ? 'selected' : ''}>HSK ${l}</option>`).join('')}
+          </select>
+          <select id="kl-mode-select" class="form-select" aria-label="Lọc theo trạng thái">
+            <option value="all" ${libraryFilterMode === 'all' ? 'selected' : ''}>Tất cả bài</option>
+            <option value="bookmarked" ${libraryFilterMode === 'bookmarked' ? 'selected' : ''}>⭐ Đã lưu yêu thích</option>
+            <option value="read" ${libraryFilterMode === 'read' ? 'selected' : ''}>✅ Đã đọc</option>
+          </select>
+        </div>
+      </div>
+      <div class="library-grid">${cardsHtml}</div>
+    `;
   }
 
   // --------------------------------------------------------------------------
@@ -1674,6 +1959,69 @@
         openPlacementModal();
         return;
       }
+      if (e.target.closest('#btn-start-recovery-batch')) {
+        bridge.switchTab('flashcards');
+        return;
+      }
+      if (e.target.closest('#btn-save-contract')) {
+        const state = bridge.getState();
+        const mins = Math.min(1200, Math.max(15, Number($('contract-weekly-mins')?.value) || 100));
+        const days = Math.min(7, Math.max(1, Number($('contract-weekly-days')?.value) || 5));
+        const focusSkill = $('contract-focus-skill')?.value || 'balanced';
+        const note = ($('contract-note')?.value || '').trim().slice(0, 280);
+        state.contract = {
+          weeklyMinutesGoal: mins,
+          weeklyDaysGoal: days,
+          focusSkill,
+          note,
+          updatedAt: Date.now(),
+        };
+        if (state.profile) {
+          state.profile.weeklyGoalDays = days;
+        }
+        bridge.saveState();
+        bgPutUser('/user/contract', state.contract);
+        renderDashboardActionPanel();
+        bridge.showToast('📜 Đã lưu cam kết học tập tuần!', 'success');
+        return;
+      }
+      if (e.target.closest('#btn-add-journal')) {
+        const inputEl = $('journal-input');
+        const text = (inputEl?.value || '').trim().slice(0, 600);
+        if (!text) {
+          bridge.showToast('Hãy viết vài dòng cảm nhận trước khi lưu nhật ký.', 'warning');
+          return;
+        }
+        const tagsRaw = ($('journal-tags')?.value || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 6);
+        const state = bridge.getState();
+        const entry = {
+          id: `j-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          dateKey: root.HSKCore.formatDateKey(Date.now()),
+          text,
+          tags: tagsRaw,
+          createdAt: Date.now(),
+        };
+        if (!Array.isArray(state.journals)) state.journals = [];
+        state.journals.unshift(entry);
+        state.journals = state.journals.slice(0, 60);
+        bridge.saveState();
+        bgPostUser('/user/journals', entry);
+        renderDashboardActionPanel();
+        bridge.showToast('📓 Đã lưu ghi chú nhật ký!', 'success');
+        return;
+      }
+      const delJournalBtn = e.target.closest('[data-del-journal]');
+      if (delJournalBtn) {
+        const jId = delJournalBtn.dataset.delJournal;
+        const state = bridge.getState();
+        state.journals = (state.journals || []).filter((j) => j.id !== jId);
+        bridge.saveState();
+        if (!bridge.isAdmin() && bridge.getAuthToken()) {
+          apiFetch(`/user/journals/${encodeURIComponent(jId)}`, { method: 'DELETE' }).catch(() => {});
+        }
+        renderDashboardActionPanel();
+        return;
+      }
       const goBtn = e.target.closest('[data-dash-go]');
       if (!goBtn) return;
       const target = goBtn.dataset.dashGo;
@@ -1903,10 +2251,14 @@
       };
 
       if (e.target.closest('#btn-ls-play')) {
+        listeningIsPlaying = true;
+        $('ls-waveform')?.classList.add('is-playing');
         bridge.speakChinese(item.hanzi, listeningSpeed);
         return;
       }
       if (e.target.closest('#btn-ls-stop')) {
+        listeningIsPlaying = false;
+        $('ls-waveform')?.classList.remove('is-playing');
         bridge.stopSpeaking();
         return;
       }
@@ -2196,8 +2548,13 @@
       }
     });
 
-    // Analytics AI Study Coach
+    // Analytics AI Study Coach & Weakness Tracker
     $('analytics-root')?.addEventListener('click', async (e) => {
+      const weakBtn = e.target.closest('[data-weakness-go]');
+      if (weakBtn) {
+        bridge.switchTab(weakBtn.dataset.weaknessGo || 'flashcards');
+        return;
+      }
       const btn = e.target.closest('#btn-ai-study-coach');
       if (!btn) return;
       const slot = $('ai-study-coach-slot');
@@ -2220,6 +2577,68 @@
           </div>`;
       } catch (err) {
         slot.innerHTML = `<div class="ai-tutor-box">❌ ${esc(err.message)}</div>`;
+      }
+    });
+
+    // Knowledge Library delegation
+    $('library-root')?.addEventListener('input', (e) => {
+      if (e.target.id === 'kl-search-input') {
+        librarySearch = e.target.value || '';
+        renderKnowledgeLibraryPanel();
+        setTimeout(() => $('kl-search-input')?.focus(), 0);
+      }
+    });
+    $('library-root')?.addEventListener('change', (e) => {
+      if (e.target.id === 'kl-level-select') {
+        libraryLevelFilter = e.target.value || 'all';
+        renderKnowledgeLibraryPanel();
+      } else if (e.target.id === 'kl-mode-select') {
+        libraryFilterMode = e.target.value || 'all';
+        renderKnowledgeLibraryPanel();
+      }
+    });
+    $('library-root')?.addEventListener('click', (e) => {
+      const catBtn = e.target.closest('[data-kl-cat]');
+      if (catBtn) {
+        libraryCategory = catBtn.dataset.klCat || 'all';
+        renderKnowledgeLibraryPanel();
+        return;
+      }
+      const speakBtn = e.target.closest('[data-kl-speak]');
+      if (speakBtn) {
+        bridge.speakChinese(speakBtn.dataset.klSpeak, 1.0);
+        return;
+      }
+      const bmBtn = e.target.closest('[data-kl-bookmark]');
+      if (bmBtn) {
+        const id = bmBtn.dataset.klBookmark;
+        const state = bridge.getState();
+        if (!state.libraryBookmarks || typeof state.libraryBookmarks !== 'object') state.libraryBookmarks = {};
+        if (state.libraryBookmarks[id]) delete state.libraryBookmarks[id];
+        else state.libraryBookmarks[id] = Date.now();
+        bridge.saveState();
+        renderKnowledgeLibraryPanel();
+        return;
+      }
+      const readBtn = e.target.closest('[data-kl-read]');
+      if (readBtn) {
+        const id = readBtn.dataset.klRead;
+        const state = bridge.getState();
+        if (!state.libraryRead || typeof state.libraryRead !== 'object') state.libraryRead = {};
+        if (state.libraryRead[id]) delete state.libraryRead[id];
+        else {
+          state.libraryRead[id] = Date.now();
+          bridge.recordStudyMetric({ reading: 1, minutes: 3 });
+        }
+        bridge.saveState();
+        renderKnowledgeLibraryPanel();
+        return;
+      }
+      const saveVocabBtn = e.target.closest('[data-kl-save-vocab]');
+      if (saveVocabBtn) {
+        const [hanzi, pinyin, meaning, lvlStr] = String(saveVocabBtn.dataset.klSaveVocab || '').split('|');
+        if (!hanzi || !bridge.addQuickVocab) return;
+        bridge.addQuickVocab({ hanzi, pinyin, meaning, level: Number(lvlStr) || 1 });
       }
     });
 
@@ -2382,6 +2801,7 @@
     renderListeningLabPanel();
     renderWritingLabPanel();
     renderAnalyticsPanel();
+    renderKnowledgeLibraryPanel();
     updateNotificationBadge();
   }
 
@@ -2394,6 +2814,8 @@
     renderListeningLabPanel,
     renderWritingLabPanel,
     renderAnalyticsPanel,
+    renderKnowledgeLibraryPanel,
+    setPublishedKnowledge,
     updateNotificationBadge,
     openPlacementModal,
     closePlacementModal,

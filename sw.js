@@ -1,17 +1,18 @@
 /* Service Worker for HSK Learning & Practice Hub (Network-First for latest PC/mobile updates) */
-const CACHE_NAME = 'hsk-hub-shell-v13';
+const CACHE_NAME = 'hsk-hub-shell-v14';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './style.css?v=13',
-  './data/hsk-data.js?v=13',
-  './data/pinyin-data.js?v=13',
-  './core/srs-engine.js?v=13',
-  './core/curriculum-engine.js?v=13',
-  './services/audio-service.js?v=13',
-  './services/ai-service.js?v=13',
-  './modules/platform-ui.js?v=13',
-  './app.js?v=13',
+  './style.css?v=14',
+  './data/hsk-data.js?v=14',
+  './data/pinyin-data.js?v=14',
+  './data/knowledge-data.js?v=14',
+  './core/srs-engine.js?v=14',
+  './core/curriculum-engine.js?v=14',
+  './services/audio-service.js?v=14',
+  './services/ai-service.js?v=14',
+  './modules/platform-ui.js?v=14',
+  './app.js?v=14',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

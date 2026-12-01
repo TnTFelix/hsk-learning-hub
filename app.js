@@ -19,6 +19,8 @@
   const API_CONFIG_KEY = 'hsk_hub_api_config_v1';
   const ADMIN_SESSION_KEY = 'hsk_hub_admin_session_v1';
   const USER_SESSION_KEY = 'hsk_hub_user_session_v1';
+  const THEME_KEY = 'hsk_hub_theme_v1';
+  let activeAiRole = 'partner';
   let isGuestMode = (() => {
     try {
       return sessionStorage.getItem(GUEST_MODE_KEY) === '1';
@@ -1036,6 +1038,7 @@
           applyAuthUI();
           pullCloudProgress({ uploadLocalIfCloudEmpty: true });
           refreshAiQuotaBadge();
+          loadUserV3Extensions();
           return;
         }
       }
@@ -1120,6 +1123,7 @@
       applyRoleUI();
       applyAuthUI();
       refreshAiQuotaBadge();
+      loadUserV3Extensions();
       renderAll();
       await pullCloudProgress({ uploadLocalIfCloudEmpty: false });
       if ($('input-login-password')) $('input-login-password').value = '';
@@ -1214,6 +1218,7 @@
       applyRoleUI();
       applyAuthUI();
       refreshAiQuotaBadge();
+      loadUserV3Extensions();
       renderAll();
       if ($('input-reg-password')) $('input-reg-password').value = '';
       if ($('input-reg-confirm')) $('input-reg-confirm').value = '';
@@ -1324,6 +1329,66 @@
         statusEl.className = 'api-test-status success';
       }
       showToast('Đã đổi mật khẩu thành công!', 'success');
+    } catch (err) {
+      setErr(`❌ ${err.message}`);
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  async function handleDeleteOwnAccount() {
+    const password = $('input-delete-acc-pass')?.value || '';
+    const statusEl = $('delete-acc-status');
+    const btn = $('btn-delete-account-submit');
+    const proxyUrl = getEffectiveProxyUrl();
+    const setErr = (msg) => {
+      if (statusEl) {
+        statusEl.textContent = msg;
+        statusEl.className = 'api-test-status error';
+      }
+    };
+    if (!isUserLoggedIn() || !userSession?.token) {
+      setErr('Vui lòng đăng nhập tài khoản học viên trước.');
+      return;
+    }
+    if (!password) {
+      setErr('Vui lòng nhập mật khẩu hiện tại để xác nhận.');
+      return;
+    }
+    if (!proxyUrl) {
+      setErr('Chưa kết nối được máy chủ Worker.');
+      return;
+    }
+    setButtonLoading(btn, true, '⏳ Đang xóa tài khoản...');
+    try {
+      const res = await fetch(`${proxyUrl}/auth/delete-account`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userSession.token}`,
+        },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error?.message || 'Không thể xóa tài khoản.');
+      }
+      const userKey = getActiveStateKey();
+      try {
+        if (userKey && userKey.startsWith('hsk_hub_state_user_')) {
+          localStorage.removeItem(userKey);
+        }
+      } catch (_) {}
+      if ($('input-delete-acc-pass')) $('input-delete-acc-pass').value = '';
+      clearUserSession();
+      setGuestMode(false);
+      closeUserAuthModal();
+      state = loadState();
+      applyAuthUI();
+      applyRoleUI();
+      updateAiQuotaBadge({ hidden: true });
+      switchAuthTab('login');
+      showToast('Đã xóa vĩnh viễn tài khoản và dữ liệu D1.', 'info');
     } catch (err) {
       setErr(`❌ ${err.message}`);
     } finally {
@@ -1910,6 +1975,60 @@
     } catch (_) {}
   }
 
+  async function loadPublishedKnowledgeContent() {
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl) return;
+    try {
+      const res = await fetch(`${proxyUrl}/knowledge/published`, { method: 'GET' });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (data?.ok && Array.isArray(data.items)) {
+        PlatformUI?.setPublishedKnowledge?.(data.items);
+      }
+    } catch (_) {}
+  }
+
+  async function loadUserV3Extensions() {
+    if (!isUserLoggedIn() || isAdmin() || !userSession?.token) return;
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl) return;
+    try {
+      const headers = { Authorization: `Bearer ${userSession.token}` };
+      const [cRes, jRes] = await Promise.all([
+        fetch(`${proxyUrl}/user/contract`, { headers }).catch(() => null),
+        fetch(`${proxyUrl}/user/journals`, { headers }).catch(() => null),
+      ]);
+      let changed = false;
+      if (cRes?.ok) {
+        const cData = await cRes.json().catch(() => ({}));
+        if (cData?.ok && cData.contract) {
+          const remoteTs = Number(cData.contract.updatedAt) || 0;
+          const localTs = Number(state.contract?.updatedAt) || 0;
+          if (remoteTs > localTs) {
+            state.contract = cData.contract;
+            changed = true;
+          }
+        }
+      }
+      if (jRes?.ok) {
+        const jData = await jRes.json().catch(() => ({}));
+        if (jData?.ok && Array.isArray(jData.journals) && jData.journals.length) {
+          const merged = Core.mergeLearningStates(
+            state,
+            { journals: jData.journals },
+            HSK_LEGACY_VOCAB_ID_MAP
+          );
+          state.journals = merged.journals;
+          changed = true;
+        }
+      }
+      if (changed) {
+        saveState(true);
+        PlatformUI?.renderDashboardActionPanel?.();
+      }
+    } catch (_) {}
+  }
+
   function getCmsBucket(level) {
     const out = { vocab: [], grammar: [], confusables: [], mockQuestions: [], news: [] };
     cmsPublishedItems
@@ -2188,6 +2307,7 @@
       'grammar',
       'mocktest',
       'analytics',
+      'library',
     ];
     panels.forEach((p) => {
       const panel = $(`panel-${p}`);
@@ -2203,6 +2323,8 @@
       renderChatPanel();
     } else if (resolvedPanel === 'pinyin') {
       PlatformUI?.renderPinyinPanel?.();
+    } else if (resolvedPanel === 'library') {
+      PlatformUI?.renderKnowledgeLibraryPanel?.();
     } else if (
       resolvedPanel === 'dashboard' ||
       resolvedPanel === 'learn' ||
@@ -2434,6 +2556,36 @@
     renderDashboard();
     renderFlashcardView();
     showToast(`Đã thêm "${hanzi}" vào Bộ từ cá nhân!`, 'success');
+  }
+
+  function addQuickVocab({ hanzi, pinyin = '', meaning = '', level = 1 } = {}) {
+    const cleanHz = String(hanzi || '').trim();
+    if (!cleanHz) return;
+    const lvl = [1, 2, 3, 4, 5, 6].includes(Number(level)) ? Number(level) : state.activeLevel || 1;
+    const data = getLevelData(lvl);
+    if (data.vocab.some((v) => v.hanzi === cleanHz)) {
+      showToast(`"${cleanHz}" đã có trong HSK ${lvl}.`, 'info');
+      return;
+    }
+    const bucket = ensureCustomBucket(lvl);
+    bucket.vocab.push({
+      id: generateId(`hsk${lvl}_cv`),
+      hanzi: cleanHz,
+      pinyin: String(pinyin || '').trim(),
+      pos: 'Từ thư viện',
+      meaning: String(meaning || '').trim() || cleanHz,
+      example: cleanHz,
+      examplePinyin: '',
+      exampleMeaning: '',
+      radicalTip: '',
+      topic: 'Thư viện kiến thức',
+      isCustom: true,
+    });
+    bucket.updatedAt = new Date().toISOString();
+    saveState();
+    renderDashboard();
+    renderFlashcardView();
+    showToast(`Đã lưu "${cleanHz}" vào Bộ từ cá nhân (HSK ${lvl})!`, 'success');
   }
 
   function rateCurrentCard(rating) {
@@ -4190,15 +4342,25 @@ Trả về JSON đúng cấu trúc sau:
         .map((m) => (m.role === 'ai' ? `AI (${session.roleAi}): ${m.hanzi}` : `Học viên: ${m.text}`))
         .join('\n');
 
-      const prompt = `Bạn là đối tác hội thoại "${session.roleAi}" kiêm gia sư tiếng Trung 1-1 cho học viên Việt Nam đang ôn thi HSK ${lvl}.
-Chủ đề hội thoại: "${session.topicTitle}".
+      const companionBlock = AiSvc?.buildAiCompanionPrompt
+        ? AiSvc.buildAiCompanionPrompt({
+            role: activeAiRole,
+            userMessage: text,
+            level: lvl,
+            analytics: Core.computeSkillAnalytics(state, HSK_DEFAULT_DATA),
+            mistakes: state.mistakes || [],
+            gapDays: Core.computeRecoveryPlan ? Core.computeRecoveryPlan(state, getLevelData(lvl)).gapDays : 0,
+          })
+        : '';
+
+      const prompt = `${companionBlock ? `${companionBlock}\n\n` : ''}Ngữ cảnh hội thoại "${session.roleAi}" — Chủ đề: "${session.topicTitle}" (HSK ${lvl}).
 Lịch sử hội thoại gần nhất:
 ${historyLines}
 
-Nhiệm vụ của bạn với câu trả lời mới nhất của học viên ("${text}"):
-1. Chấm & góp ý phản xạ ngắn gọn: nếu học viên gõ Pinyin hoặc tiếng Việt (lúc bị bí), hãy chỉ ra cách nói bằng chữ Hán tự nhiên trong "correction"; nếu học viên viết đúng & tự nhiên rồi thì đánh dấu isNatural: true và khen ngắn gọn.
-2. Đáp lại tự nhiên 1–2 câu để kéo dài hội thoại thực tế, dùng từ vựng trong phạm vi HSK 1–${lvl}.
-3. Đưa ra 2 gợi ý ngắn để học viên tiếp tục phản xạ ở lượt sau.
+Nhiệm vụ với câu trả lời mới nhất của học viên ("${text}"):
+1. Chấm & góp ý ngắn gọn đúng với vai trò đang chọn (${activeAiRole}): nếu học viên gõ Pinyin hoặc tiếng Việt (lúc bị bí), hãy chỉ ra cách nói bằng chữ Hán tự nhiên trong "correction"; nếu viết đúng & tự nhiên rồi thì đánh dấu isNatural: true và khen ngắn gọn.
+2. Đáp lại tự nhiên 1–2 câu bằng tiếng Trung Giản thể trong phạm vi HSK 1–${lvl} (hoặc giải thích sâu bằng tiếng Việt trong replyMeaning nếu học viên đang hỏi ngữ pháp/tư vấn).
+3. Đưa ra 2 gợi ý ngắn để học viên tiếp tục ở lượt sau.
 
 Trả về JSON đúng cấu trúc:
 {
@@ -4207,18 +4369,27 @@ Trả về JSON đúng cấu trúc:
     "isNatural": true,
     "correction": "Câu tiếng Trung chuẩn/tự nhiên hơn",
     "correctionPinyin": "Pinyin câu sửa",
-    "explanation": "Giải thích ngắn gọn bằng tiếng Việt (từ vựng/ngữ pháp/cách diễn đạt tự nhiên)"
+    "explanation": "Giải thích ngắn gọn bằng tiếng Việt"
   },
   "replyHanzi": "Câu đáp lại bằng tiếng Trung Giản thể",
   "replyPinyin": "Pinyin đầy đủ",
-  "replyMeaning": "Dịch nghĩa tiếng Việt",
+  "replyMeaning": "Giải thích / Dịch nghĩa tiếng Việt",
   "suggestions": [
     { "hanzi": "...", "pinyin": "...", "meaning": "..." },
     { "hanzi": "...", "pinyin": "...", "meaning": "..." }
   ]
 }`;
 
-      const res = await callGeminiJSON({ prompt, useGrounding: false });
+      const cacheKey =
+        activeAiRole === 'tutor' && AiSvc?.computeAiCacheKey
+          ? AiSvc.computeAiCacheKey('tutor', lvl, text)
+          : '';
+      const res = await callGeminiJSON({
+        prompt,
+        useGrounding: false,
+        feature: `chat_${activeAiRole}`,
+        cacheKey,
+      });
       const fb = res.feedback && typeof res.feedback === 'object' ? res.feedback : null;
       if (fb) {
         userMsg.feedback = {
@@ -4432,7 +4603,14 @@ Trả về JSON đúng cấu trúc:
     return clean;
   }
 
-  async function postGemini(payload, overrideKey, overrideModel, overrideProxy, feature = 'general') {
+  async function postGemini(
+    payload,
+    overrideKey,
+    overrideModel,
+    overrideProxy,
+    feature = 'general',
+    cacheKey = ''
+  ) {
     const key = (overrideKey !== undefined ? overrideKey : apiConfig.apiKey || '').trim();
     const proxyUrl = getEffectiveProxyUrl(overrideProxy);
     const model = overrideModel || apiConfig.model || DEFAULT_GEMINI_MODEL;
@@ -4450,6 +4628,7 @@ Trả về JSON đúng cấu trúc:
     const headers = { 'Content-Type': 'application/json' };
     if (!useDirectKey) {
       headers['X-AI-Feature'] = String(feature || 'general');
+      if (cacheKey) headers['X-AI-Cache-Key'] = String(cacheKey).slice(0, 120);
       if (isAdmin() && adminSession && adminSession.token) {
         headers.Authorization = `Bearer ${adminSession.token}`;
         if (adminScopeActive) headers['X-Admin-Scope'] = '1';
@@ -4479,6 +4658,12 @@ Trả về JSON đúng cấu trúc:
       const rawText = await res.text();
       lastRes = res;
       lastRaw = rawText;
+
+      const cacheHdr = res.headers.get('X-AI-Cache');
+      const cacheBadge = $('ai-cache-indicator');
+      if (cacheBadge) {
+        cacheBadge.classList.toggle('hidden', cacheHdr !== 'HIT');
+      }
 
       const hdrRemaining = res.headers.get('X-AI-Quota-Remaining');
       const hdrLimit = res.headers.get('X-AI-Quota-Limit');
@@ -4513,6 +4698,7 @@ Trả về JSON đúng cấu trúc:
     overrideModel,
     overrideProxy,
     feature = 'general',
+    cacheKey = '',
   }) {
     const basePayload = {
       contents: [{ parts: [{ text: prompt }] }],
@@ -4526,7 +4712,7 @@ Trả về JSON đúng cấu trúc:
       ? { ...basePayload, tools: [{ google_search: {} }] }
       : basePayload;
 
-    let res = await postGemini(attemptPayload, overrideKey, overrideModel, overrideProxy, feature);
+    let res = await postGemini(attemptPayload, overrideKey, overrideModel, overrideProxy, feature, cacheKey);
 
     // Automatic fallback retry WITHOUT tools if Grounding + JSON causes 429/403/400/404/unsupported
     if (
@@ -4538,7 +4724,7 @@ Trả về JSON đúng cấu trúc:
         res.status === 404 ||
         /tool|grounding|google_search|unsupported|quota/i.test(res.rawText))
     ) {
-      res = await postGemini(basePayload, overrideKey, overrideModel, overrideProxy, feature);
+      res = await postGemini(basePayload, overrideKey, overrideModel, overrideProxy, feature, cacheKey);
     }
 
     if (!res.ok) {
@@ -5216,6 +5402,37 @@ Trả lời súc tích, dễ nhớ.`;
       $('panel-change-password')?.classList.toggle('hidden');
     });
     $('btn-change-pass-submit')?.addEventListener('click', handleChangePassword);
+    $('btn-toggle-delete-account')?.addEventListener('click', () => {
+      $('panel-delete-account')?.classList.toggle('hidden');
+    });
+    $('btn-delete-account-submit')?.addEventListener('click', handleDeleteOwnAccount);
+    $('btn-toggle-theme')?.addEventListener('click', () => {
+      const isDark = document.documentElement.dataset.theme === 'dark';
+      const next = isDark ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch (_) {}
+      if ($('btn-toggle-theme')) {
+        $('btn-toggle-theme').textContent = next === 'dark' ? '☀️' : '🌙';
+      }
+    });
+    $('ai-role-selector')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ai-role]');
+      if (!btn) return;
+      activeAiRole = btn.dataset.aiRole || 'partner';
+      $('ai-role-selector')
+        ?.querySelectorAll('[data-ai-role]')
+        .forEach((b) => {
+          const active = b.dataset.aiRole === activeAiRole;
+          b.classList.toggle('btn-primary', active);
+          b.classList.toggle('btn-outline', !active);
+        });
+      const roleDesc = AiSvc?.AI_COMPANION_ROLES?.[activeAiRole]?.description;
+      if (roleDesc && $('chat-role-subtitle')) {
+        $('chat-role-subtitle').textContent = roleDesc;
+      }
+    });
     $('btn-user-logout')?.addEventListener('click', handleUserLogout);
 
     $('btn-role-auth')?.addEventListener('click', () => {
@@ -6077,6 +6294,15 @@ Trả lời súc tích, dễ nhớ.`;
   // Bootstrap
   // --------------------------------------------------------------------------
   function init() {
+    try {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      if (savedTheme === 'dark' || savedTheme === 'light') {
+        document.documentElement.dataset.theme = savedTheme;
+        if ($('btn-toggle-theme')) {
+          $('btn-toggle-theme').textContent = savedTheme === 'dark' ? '☀️' : '🌙';
+        }
+      }
+    } catch (_) {}
     if (adminSession && adminSession.token && Number(adminSession.expiresAt) > Date.now()) {
       currentRole = 'admin';
     }
@@ -6103,11 +6329,13 @@ Trả lời súc tích, dễ nhớ.`;
       recordStudyMetric: (delta) => recordStudyMetric(delta),
       recordMistake: (entry) => recordMistakeEntry(entry),
       reloadCms: () => loadPublishedCmsContent(),
+      addQuickVocab: (entry) => addQuickVocab(entry),
     });
     renderAll();
     switchTab('dashboard');
     showMockView('lobby');
     loadPublishedCmsContent();
+    loadPublishedKnowledgeContent();
     verifyStoredAdminSession();
     verifyStoredUserSession();
     initInstallAssistant();

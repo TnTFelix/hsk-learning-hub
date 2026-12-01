@@ -33,17 +33,19 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <link rel="stylesheet" href="style.css?v=13" />
-  <script src="data/hsk-data.js?v=13" defer></script>
-  <script src="data/pinyin-data.js?v=13" defer></script>
-  <script src="core/srs-engine.js?v=13" defer></script>
-  <script src="core/curriculum-engine.js?v=13" defer></script>
-  <script src="services/audio-service.js?v=13" defer></script>
-  <script src="services/ai-service.js?v=13" defer></script>
-  <script src="modules/platform-ui.js?v=13" defer></script>
-  <script src="app.js?v=13" defer></script>
+  <link rel="stylesheet" href="style.css?v=14" />
+  <script src="data/hsk-data.js?v=14" defer></script>
+  <script src="data/pinyin-data.js?v=14" defer></script>
+  <script src="data/knowledge-data.js?v=14" defer></script>
+  <script src="core/srs-engine.js?v=14" defer></script>
+  <script src="core/curriculum-engine.js?v=14" defer></script>
+  <script src="services/audio-service.js?v=14" defer></script>
+  <script src="services/ai-service.js?v=14" defer></script>
+  <script src="modules/platform-ui.js?v=14" defer></script>
+  <script src="app.js?v=14" defer></script>
 </head>
 <body class="auth-locked">
+  <a href="#app-main-content" class="skip-to-content">Chuyển tới nội dung chính</a>
   <section id="auth-gate-screen" class="auth-gate-screen" aria-label="Đăng nhập hoặc đăng ký tài khoản">
     <div class="auth-gate-inner">
       <div class="auth-gate-brand">
@@ -273,6 +275,15 @@
         </button>
         <button
           type="button"
+          id="btn-toggle-theme"
+          class="btn btn-outline btn-sm"
+          title="Đổi giao diện Sáng / Tối"
+          aria-label="Đổi giao diện sáng tối"
+        >
+          🌙
+        </button>
+        <button
+          type="button"
           id="btn-user-auth"
           class="btn btn-outline btn-sm btn-user-auth"
           title="Đăng nhập hoặc đăng ký tài khoản để đồng bộ tiến độ học"
@@ -291,7 +302,7 @@
     </div>
   </header>
 
-  <main class="container app-main">
+  <main id="app-main-content" class="container app-main" tabindex="-1">
     <section id="admin-banner" class="admin-banner admin-only card" aria-label="Bảng điều khiển Admin">
       <div class="admin-banner-info">
         <span class="pill-badge admin-role-badge">🛡️ Chế độ Admin</span>
@@ -436,6 +447,9 @@
       </button>
       <button type="button" class="tab-btn" data-tab="analytics" role="tab" aria-selected="false">
         📊 Tiến độ
+      </button>
+      <button type="button" class="tab-btn" data-tab="library" role="tab" aria-selected="false">
+        📚 Thư viện
       </button>
     </nav>
 
@@ -878,6 +892,17 @@
             </div>
           </div>
 
+          <div id="ai-role-selector" class="ai-role-bar" role="group" aria-label="Chọn vai trò AI Companion">
+            <button type="button" class="btn btn-outline btn-xs" data-ai-role="tutor">🎓 AI Tutor</button>
+            <button type="button" class="btn btn-primary btn-xs" data-ai-role="partner">🗣️ Speaking Partner</button>
+            <button type="button" class="btn btn-outline btn-xs" data-ai-role="advisor">🧭 Learning Advisor</button>
+            <button type="button" class="btn btn-outline btn-xs" data-ai-role="companion">🌱 Companion</button>
+            <span id="ai-cache-indicator" class="pill-badge hidden">⚡ Cache D1 (0 lượt)</span>
+          </div>
+          <p class="ai-ethics-note muted-meta">
+            🤖 Trợ lý học tập AI kỹ thuật số (không phải con người) — hỗ trợ học tập an toàn cho mọi độ tuổi.
+          </p>
+
           <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
 
           <div id="chat-summary-box" class="chat-summary-box hidden"></div>
@@ -935,6 +960,11 @@
     <!-- Panel 9: Learning Analytics -->
     <section id="panel-analytics" class="tab-panel hidden" role="tabpanel">
       <div id="analytics-root" class="analytics-root"></div>
+    </section>
+
+    <!-- Panel 10: Knowledge Library (Phase 2) -->
+    <section id="panel-library" class="tab-panel hidden" role="tabpanel">
+      <div id="library-root" class="library-root"></div>
     </section>
   </main>
 
@@ -1080,6 +1110,31 @@
             <div class="auth-submit-row">
               <button type="button" id="btn-change-pass-submit" class="btn btn-primary btn-sm">
                 Lưu mật khẩu mới
+              </button>
+            </div>
+          </div>
+
+          <div class="delete-account-section">
+            <button type="button" id="btn-toggle-delete-account" class="btn btn-outline btn-sm btn-danger-outline">
+              🗑️ Xóa vĩnh viễn tài khoản của tôi
+            </button>
+            <div id="panel-delete-account" class="delete-account-box hidden">
+              <p class="muted-meta" style="margin:0;">
+                ⚠️ Thao tác này xóa vĩnh viễn tài khoản và toàn bộ tiến độ trên đám mây D1. Khuyên bạn <strong>Xuất sao lưu JSON</strong> trước khi xóa.
+              </p>
+              <div class="form-field">
+                <label for="input-delete-acc-pass">Nhập mật khẩu hiện tại để xác nhận</label>
+                <input
+                  type="password"
+                  id="input-delete-acc-pass"
+                  class="form-input"
+                  placeholder="Mật khẩu xác nhận..."
+                  autocomplete="current-password"
+                />
+              </div>
+              <div id="delete-acc-status" class="api-test-status" role="status"></div>
+              <button type="button" id="btn-delete-account-submit" class="btn btn-danger btn-sm">
+                Xác nhận xóa vĩnh viễn tài khoản
               </button>
             </div>
           </div>
