@@ -874,57 +874,6 @@
     </div>
   </div>
 
-  <!-- Admin Login Modal -->
-  <div
-    id="modal-admin-login"
-    class="modal-overlay hidden"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="modal-admin-title"
-  >
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3 id="modal-admin-title">Đăng nhập quyền Admin</h3>
-        <button type="button" id="btn-close-admin-modal" class="btn-icon" aria-label="Đóng cửa sổ">
-          ✕
-        </button>
-      </div>
-
-      <div class="modal-body">
-        <p class="muted-meta">
-          Nhập mật khẩu Admin (xác thực qua máy chủ Cloudflare Worker) để mở khóa cấu hình AI, đổi model và cập nhật kho dữ liệu HSK.
-        </p>
-
-        <div class="form-field">
-          <label for="input-admin-password">Mật khẩu Admin</label>
-          <div class="input-with-btn">
-            <input
-              type="password"
-              id="input-admin-password"
-              class="form-input"
-              placeholder="Nhập mật khẩu Admin..."
-              autocomplete="current-password"
-            />
-            <button type="button" id="btn-toggle-admin-pass" class="btn btn-outline btn-sm">
-              Hiện
-            </button>
-          </div>
-        </div>
-
-        <div id="admin-login-status" class="api-test-status" role="status"></div>
-      </div>
-
-      <div class="modal-footer">
-        <span class="muted-meta">Phiên Admin có hiệu lực 24 giờ trên trình duyệt này.</span>
-        <div class="modal-footer-right">
-          <button type="button" id="btn-admin-login-submit" class="btn btn-primary btn-sm">
-            🔓 Đăng nhập Admin
-          </button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- User Account Profile Modal (logged in) -->
   <div
     id="modal-user-auth"

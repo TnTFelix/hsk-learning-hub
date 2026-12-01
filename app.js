@@ -4361,83 +4361,6 @@ const HSK_EXTRA_VOCAB = {
     applyRoleUI();
   }
 
-  function openAdminLoginModal() {
-    const modal = $('modal-admin-login');
-    if (!modal) return;
-    if ($('input-admin-password')) {
-      $('input-admin-password').value = '';
-      $('input-admin-password').type = 'password';
-    }
-    if ($('btn-toggle-admin-pass')) {
-      $('btn-toggle-admin-pass').textContent = 'Hiện';
-    }
-    if ($('admin-login-status')) {
-      $('admin-login-status').textContent = '';
-      $('admin-login-status').className = 'api-test-status';
-    }
-    modal.classList.remove('hidden');
-    setTimeout(() => $('input-admin-password')?.focus(), 50);
-  }
-
-  function closeAdminLoginModal() {
-    const modal = $('modal-admin-login');
-    if (modal) modal.classList.add('hidden');
-  }
-
-  async function handleAdminLogin() {
-    const passInput = $('input-admin-password');
-    const password = (passInput?.value || '').trim();
-    const statusEl = $('admin-login-status');
-    const btn = $('btn-admin-login-submit');
-    const proxyUrl = getEffectiveProxyUrl();
-
-    if (!password) {
-      if (statusEl) {
-        statusEl.textContent = 'Vui lòng nhập mật khẩu Admin.';
-        statusEl.className = 'api-test-status error';
-      }
-      return;
-    }
-    if (!proxyUrl) {
-      if (statusEl) {
-        statusEl.textContent = 'Chưa có máy chủ xác thực Cloudflare Worker.';
-        statusEl.className = 'api-test-status error';
-      }
-      return;
-    }
-
-    setButtonLoading(btn, true, '⏳ Đang xác thực...');
-    if (statusEl) {
-      statusEl.textContent = 'Đang kiểm tra mật khẩu với máy chủ...';
-      statusEl.className = 'api-test-status';
-    }
-
-    try {
-      const res = await fetch(`${proxyUrl}/auth/admin`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.ok || !data?.token) {
-        throw new Error(data?.error?.message || 'Đăng nhập Admin thất bại.');
-      }
-
-      saveAdminSession({ token: data.token, expiresAt: data.expiresAt });
-      currentRole = 'admin';
-      applyRoleUI();
-      closeAdminLoginModal();
-      showToast('Đã chuyển sang chế độ Admin!', 'success');
-    } catch (err) {
-      if (statusEl) {
-        statusEl.textContent = `❌ ${err.message}`;
-        statusEl.className = 'api-test-status error';
-      }
-    } finally {
-      setButtonLoading(btn, false);
-    }
-  }
-
   function logoutAdmin() {
     clearAdminSession();
     closeApiModal();
@@ -4869,6 +4792,16 @@ const HSK_EXTRA_VOCAB = {
       cloudSyncTimerId = null;
       await pushCloudProgress(true);
     }
+    const proxyUrl = getEffectiveProxyUrl();
+    const activeToken = userSession?.token;
+    if (proxyUrl && activeToken) {
+      try {
+        await fetch(`${proxyUrl}/auth/logout`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${activeToken}` },
+        });
+      } catch (_) {}
+    }
     clearUserSession();
     closeUserAuthModal();
     state = loadState();
@@ -4928,6 +4861,14 @@ const HSK_EXTRA_VOCAB = {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok) {
         throw new Error(data?.error?.message || 'Đổi mật khẩu thất bại.');
+      }
+
+      if (data.token) {
+        saveUserSession({
+          token: data.token,
+          expiresAt: data.expiresAt || userSession.expiresAt,
+          user: userSession.user,
+        });
       }
 
       if ($('input-cur-pass')) $('input-cur-pass').value = '';
@@ -5292,7 +5233,6 @@ const HSK_EXTRA_VOCAB = {
   function exportLearningData() {
     if (!isAdmin()) {
       showToast('Chỉ Admin mới có quyền xuất dữ liệu JSON.', 'warning');
-      openAdminLoginModal();
       return;
     }
     // NEVER export apiKey or anything from API_CONFIG_KEY
@@ -5330,7 +5270,6 @@ const HSK_EXTRA_VOCAB = {
   function importLearningData(file) {
     if (!isAdmin()) {
       showToast('Chỉ Admin mới có quyền nhập dữ liệu JSON.', 'warning');
-      openAdminLoginModal();
       return;
     }
     if (!file) return;
@@ -7185,21 +7124,34 @@ const HSK_EXTRA_VOCAB = {
         </div>`
       : '';
 
+    const avgSec = Number(s.avgReflexSec);
+    const userTurns = Number(s.userTurns) || 0;
+    const overallScore =
+      s.overallScore !== undefined && s.overallScore !== null
+        ? escapeHtml(String(s.overallScore))
+        : '';
+    const fluencyVal =
+      s.fluency !== undefined && s.fluency !== null ? escapeHtml(String(s.fluency)) : '';
+    const vocabVal =
+      s.vocab !== undefined && s.vocab !== null ? escapeHtml(String(s.vocab)) : '';
+    const grammarVal =
+      s.grammar !== undefined && s.grammar !== null ? escapeHtml(String(s.grammar)) : '';
+
     box.classList.remove('hidden');
     box.innerHTML = `
       <div class="chat-summary-top">
         <div>
           <strong>📊 Tổng kết phiên phản xạ (${escapeHtml(session.topicTitle || 'Hội thoại')})</strong>
-          <div class="muted-meta">Phản xạ trung bình: ${s.avgReflexSec ? `${s.avgReflexSec}s / lượt` : 'Chưa đo'} · ${s.userTurns || 0} lượt trả lời</div>
+          <div class="muted-meta">Phản xạ trung bình: ${Number.isFinite(avgSec) && avgSec > 0 ? `${escapeHtml(String(avgSec))}s / lượt` : 'Chưa đo'} · ${userTurns} lượt trả lời</div>
         </div>
-        <div class="chat-summary-score">${s.overallScore !== undefined ? `${s.overallScore}/100` : 'Thống kê'}</div>
+        <div class="chat-summary-score">${overallScore ? `${overallScore}/100` : 'Thống kê'}</div>
       </div>
       ${
-        s.fluency !== undefined
+        fluencyVal
           ? `<div class="chat-summary-metrics">
-              <div class="chat-summary-metric">⚡ Độ trôi chảy: <strong>${s.fluency}/10</strong></div>
-              <div class="chat-summary-metric">📚 Từ vựng: <strong>${s.vocab}/10</strong></div>
-              <div class="chat-summary-metric">📐 Ngữ pháp: <strong>${s.grammar}/10</strong></div>
+              <div class="chat-summary-metric">⚡ Độ trôi chảy: <strong>${fluencyVal}/10</strong></div>
+              <div class="chat-summary-metric">📚 Từ vựng: <strong>${vocabVal}/10</strong></div>
+              <div class="chat-summary-metric">📐 Ngữ pháp: <strong>${grammarVal}/10</strong></div>
             </div>`
           : ''
       }
@@ -7818,9 +7770,13 @@ Trả về JSON đúng cấu trúc:
 
     const useDirectKey = Boolean(key);
     const headers = { 'Content-Type': 'application/json' };
-    if (!useDirectKey && adminSession && adminSession.token) {
-      headers.Authorization = `Bearer ${adminSession.token}`;
-      if (adminScopeActive) headers['X-Admin-Scope'] = '1';
+    if (!useDirectKey) {
+      if (isAdmin() && adminSession && adminSession.token) {
+        headers.Authorization = `Bearer ${adminSession.token}`;
+        if (adminScopeActive) headers['X-Admin-Scope'] = '1';
+      } else if (isUserLoggedIn() && userSession && userSession.token) {
+        headers.Authorization = `Bearer ${userSession.token}`;
+      }
     }
     if (useDirectKey) {
       headers['x-goog-api-key'] = key;
@@ -7940,7 +7896,6 @@ Trả về JSON đúng cấu trúc:
   async function handleUpdateHskLive() {
     if (!isAdmin()) {
       showToast('Chỉ Admin mới có quyền cập nhật dữ liệu hệ thống.', 'warning');
-      openAdminLoginModal();
       return;
     }
     const btn = $('btn-update-hsk-live');
@@ -8318,7 +8273,6 @@ Trả lời súc tích, dễ nhớ.`;
   function openApiModal() {
     if (!isAdmin()) {
       showToast('Chỉ Admin mới có quyền cấu hình Gemini API.', 'warning');
-      openAdminLoginModal();
       return;
     }
     const modal = $('modal-api');
@@ -8431,7 +8385,6 @@ Trả lời súc tích, dễ nhớ.`;
     const triggerImport = () => {
       if (!isAdmin()) {
         showToast('Chỉ Admin mới có quyền nhập dữ liệu JSON.', 'warning');
-        openAdminLoginModal();
         return;
       }
       $('input-import-json')?.click();
@@ -8557,28 +8510,14 @@ Trả lời súc tích, dễ nhớ.`;
     $('btn-role-auth')?.addEventListener('click', () => {
       if (isAdmin()) {
         logoutAdmin();
-      } else {
-        openAdminLoginModal();
       }
     });
-    $('btn-close-admin-modal')?.addEventListener('click', closeAdminLoginModal);
-    $('modal-admin-login')?.addEventListener('click', (e) => {
-      if (e.target === $('modal-admin-login')) closeAdminLoginModal();
-    });
-    $('btn-toggle-admin-pass')?.addEventListener('click', () => {
-      const input = $('input-admin-password');
-      const toggle = $('btn-toggle-admin-pass');
-      if (!input) return;
-      const show = input.type === 'password';
-      input.type = show ? 'text' : 'password';
-      if (toggle) toggle.textContent = show ? 'Ẩn' : 'Hiện';
-    });
-    $('btn-admin-login-submit')?.addEventListener('click', handleAdminLogin);
-    $('input-admin-password')?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        handleAdminLogin();
-      }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      closeUserAuthModal();
+      closeApiModal();
+      closeAdminUsersModal();
     });
 
     $('btn-close-api-modal')?.addEventListener('click', closeApiModal);
