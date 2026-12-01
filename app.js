@@ -3656,21 +3656,44 @@ const HSK_EXTRA_VOCAB = {
   ]
 };
 
+const HSK_LEGACY_VOCAB_ID_MAP = {};
+
+function makeStableExtraVocabId(lvl, hanzi) {
+  const input = `${lvl}:${String(hanzi || '').trim()}`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `hsk${lvl}-vx-${(h >>> 0).toString(36).padStart(7, '0')}`;
+}
+
 (() => {
   [1, 2, 3, 4, 5, 6].forEach((lvl) => {
     const base = HSK_DEFAULT_DATA[lvl];
     const extras = HSK_EXTRA_VOCAB[lvl];
     if (!base || !Array.isArray(extras)) return;
     const seen = new Set(base.vocab.map((v) => v.hanzi));
+    const seenIds = new Set(base.vocab.map((v) => v.id));
     const topicSet = new Set(base.topics || []);
     let seq = 1;
     extras.forEach((r) => {
       if (!Array.isArray(r) || !r[0] || seen.has(r[0])) return;
       seen.add(r[0]);
+      const legacyId = `hsk${lvl}-vx${String(seq++).padStart(3, '0')}`;
+      let stableId = makeStableExtraVocabId(lvl, r[0]);
+      if (seenIds.has(stableId)) {
+        let suffix = 2;
+        while (seenIds.has(`${stableId}_${suffix}`)) suffix += 1;
+        stableId = `${stableId}_${suffix}`;
+      }
+      seenIds.add(stableId);
+      HSK_LEGACY_VOCAB_ID_MAP[legacyId] = stableId;
+
       const topic = r[8] || 'Đời sống';
       topicSet.add(topic);
       base.vocab.push({
-        id: `hsk${lvl}-vx${String(seq++).padStart(3, '0')}`,
+        id: stableId,
         hanzi: r[0],
         pinyin: r[1] || '',
         pos: r[2] || 'Từ vựng',
@@ -4146,8 +4169,10 @@ const HSK_EXTRA_VOCAB = {
       masteredGrammar: {},
       mockScores: {},
       mistakes: [],
+      deletedMistakeIds: {},
       customContent: {},
       chatSessions: {},
+      updatedAt: 0,
     };
   }
 
@@ -4156,6 +4181,29 @@ const HSK_EXTRA_VOCAB = {
       return `hsk_hub_state_user_${userSession.user.username}`;
     }
     return STATE_KEY;
+  }
+
+  function normalizeDeletedMistakes(rawMap) {
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
+    const entries = Object.entries(rawMap)
+      .filter(([k, ts]) => k && Number(ts) > 0)
+      .sort((a, b) => Number(b[1]) - Number(a[1]))
+      .slice(0, 200);
+    return Object.fromEntries(entries.map(([k, ts]) => [k, Number(ts)]));
+  }
+
+  function migrateSrsRecords(rawSrs) {
+    if (!rawSrs || typeof rawSrs !== 'object' || Array.isArray(rawSrs)) return {};
+    const out = {};
+    Object.entries(rawSrs).forEach(([k, v]) => {
+      if (!v || typeof v !== 'object') return;
+      const targetKey = HSK_LEGACY_VOCAB_ID_MAP[k] || k;
+      const prev = out[targetKey];
+      if (!prev || (Number(v.lastRated) || 0) >= (Number(prev.lastRated) || 0)) {
+        out[targetKey] = v;
+      }
+    });
+    return out;
   }
 
   function normalizeStateObject(parsed) {
@@ -4177,7 +4225,7 @@ const HSK_EXTRA_VOCAB = {
               lastStudyDate: parsed.streak.lastStudyDate || null,
             }
           : base.streak,
-      srs: parsed.srs && typeof parsed.srs === 'object' ? parsed.srs : {},
+      srs: migrateSrsRecords(parsed.srs),
       masteredGrammar:
         parsed.masteredGrammar && typeof parsed.masteredGrammar === 'object'
           ? parsed.masteredGrammar
@@ -4185,6 +4233,7 @@ const HSK_EXTRA_VOCAB = {
       mockScores:
         parsed.mockScores && typeof parsed.mockScores === 'object' ? parsed.mockScores : {},
       mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : [],
+      deletedMistakeIds: normalizeDeletedMistakes(parsed.deletedMistakeIds),
       customContent:
         parsed.customContent && typeof parsed.customContent === 'object'
           ? parsed.customContent
@@ -4193,6 +4242,7 @@ const HSK_EXTRA_VOCAB = {
         parsed.chatSessions && typeof parsed.chatSessions === 'object'
           ? parsed.chatSessions
           : {},
+      updatedAt: Number(parsed.updatedAt) || 0,
     };
   }
 
@@ -4211,6 +4261,9 @@ const HSK_EXTRA_VOCAB = {
 
   function saveState(skipCloudSync = false) {
     try {
+      if (!skipCloudSync) {
+        state.updatedAt = Date.now();
+      }
       localStorage.setItem(getActiveStateKey(), JSON.stringify(state));
       if (!skipCloudSync && userSession?.token && userSession?.user?.role !== 'admin') {
         scheduleCloudProgressSync();
@@ -4218,6 +4271,202 @@ const HSK_EXTRA_VOCAB = {
     } catch (e) {
       showToast('Không thể lưu dữ liệu vào trình duyệt (bộ nhớ đầy).', 'error');
     }
+  }
+
+  function hasMeaningfulProgress(st) {
+    if (!st || typeof st !== 'object') return false;
+    if (st.srs && Object.keys(st.srs).length > 0) return true;
+    if (st.masteredGrammar && Object.values(st.masteredGrammar).some(Boolean)) return true;
+    if (st.mockScores && Object.values(st.mockScores).some((arr) => Array.isArray(arr) && arr.length > 0)) {
+      return true;
+    }
+    if (Array.isArray(st.mistakes) && st.mistakes.length > 0) return true;
+    if (st.streak && Number(st.streak.count) > 0) return true;
+    if (st.customContent && typeof st.customContent === 'object') {
+      const hasCustom = Object.values(st.customContent).some(
+        (b) =>
+          b &&
+          typeof b === 'object' &&
+          ((Array.isArray(b.vocab) && b.vocab.length) ||
+            (Array.isArray(b.grammar) && b.grammar.length) ||
+            (Array.isArray(b.confusables) && b.confusables.length) ||
+            (Array.isArray(b.mockQuestions) && b.mockQuestions.length) ||
+            (Array.isArray(b.news) && b.news.length))
+      );
+      if (hasCustom) return true;
+    }
+    return false;
+  }
+
+  function mergeLearningStates(localRaw, remoteRaw) {
+    const local = normalizeStateObject(localRaw);
+    const remote = normalizeStateObject(remoteRaw);
+    const preferRemoteUi = remote.updatedAt > local.updatedAt;
+    const out = getDefaultState();
+
+    out.activeLevel = preferRemoteUi ? remote.activeLevel : local.activeLevel;
+    out.activeTopic = preferRemoteUi ? remote.activeTopic : local.activeTopic;
+    out.hidePinyin = preferRemoteUi ? remote.hidePinyin : local.hidePinyin;
+    out.hideMeaning = preferRemoteUi ? remote.hideMeaning : local.hideMeaning;
+    out.updatedAt = Math.max(local.updatedAt, remote.updatedAt);
+
+    // Streak: giữ ngày mới hơn, cùng ngày lấy count cao hơn
+    const lDate = local.streak?.lastStudyDate || '';
+    const rDate = remote.streak?.lastStudyDate || '';
+    const lCount = Number(local.streak?.count) || 0;
+    const rCount = Number(remote.streak?.count) || 0;
+    if (rDate > lDate) {
+      out.streak = { count: rCount, lastStudyDate: rDate || null };
+    } else if (lDate > rDate) {
+      out.streak = { count: lCount, lastStudyDate: lDate || null };
+    } else {
+      out.streak = {
+        count: Math.max(lCount, rCount),
+        lastStudyDate: lDate || rDate || null,
+      };
+    }
+
+    // SRS: hợp nhất và giữ bản có lastRated mới nhất
+    [local.srs, remote.srs].forEach((src) => {
+      Object.entries(src || {}).forEach(([k, v]) => {
+        if (!v || typeof v !== 'object') return;
+        const cur = out.srs[k];
+        if (!cur || (Number(v.lastRated) || 0) >= (Number(cur.lastRated) || 0)) {
+          out.srs[k] = v;
+        }
+      });
+    });
+
+    // Ngữ pháp đã nắm
+    [local.masteredGrammar, remote.masteredGrammar].forEach((src) => {
+      Object.entries(src || {}).forEach(([k, v]) => {
+        if (v) out.masteredGrammar[k] = true;
+      });
+    });
+
+    // Điểm thi thử theo cấp độ
+    [1, 2, 3, 4, 5, 6].forEach((lvl) => {
+      const key = String(lvl);
+      const combined = [
+        ...(Array.isArray(local.mockScores[key]) ? local.mockScores[key] : []),
+        ...(Array.isArray(remote.mockScores[key]) ? remote.mockScores[key] : []),
+      ];
+      if (!combined.length) return;
+      const seen = new Set();
+      const deduped = [];
+      combined.forEach((s) => {
+        if (!s || typeof s !== 'object') return;
+        const sig = `${s.date || ''}|${s.skill || ''}|${s.score ?? ''}|${s.total ?? ''}`;
+        if (!seen.has(sig)) {
+          seen.add(sig);
+          deduped.push(s);
+        }
+      });
+      deduped.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+      out.mockScores[key] = deduped;
+    });
+
+    // Lịch sử xóa lỗi sai (tombstones)
+    const delMap = { ...(local.deletedMistakeIds || {}) };
+    Object.entries(remote.deletedMistakeIds || {}).forEach(([k, ts]) => {
+      const n = Number(ts) || 0;
+      if (n > (Number(delMap[k]) || 0)) delMap[k] = n;
+    });
+    out.deletedMistakeIds = normalizeDeletedMistakes(delMap);
+
+    // Sổ lỗi sai (giữ bản mới hơn, tôn trọng tombstone xóa nếu xóa sau wrongAt)
+    const mistakeMap = new Map();
+    [...local.mistakes, ...remote.mistakes].forEach((m) => {
+      if (!m || !m.id) return;
+      const wrongTs = Date.parse(m.wrongAt || '') || 0;
+      const delTs = Number(out.deletedMistakeIds[m.id]) || 0;
+      if (delTs > wrongTs) return;
+      const prev = mistakeMap.get(m.id);
+      const prevTs = prev ? Date.parse(prev.wrongAt || '') || 0 : -1;
+      if (!prev || wrongTs >= prevTs) {
+        mistakeMap.set(m.id, m);
+      }
+    });
+    out.mistakes = Array.from(mistakeMap.values()).sort(
+      (a, b) => (Date.parse(b.wrongAt || '') || 0) - (Date.parse(a.wrongAt || '') || 0)
+    );
+
+    // Custom content (HSK 1-6)
+    [1, 2, 3, 4, 5, 6].forEach((lvl) => {
+      const key = String(lvl);
+      const lBucket = local.customContent[key] || local.customContent[lvl];
+      const rBucket = remote.customContent[key] || remote.customContent[lvl];
+      if (!lBucket && !rBucket) return;
+      const target = {
+        vocab: [...(Array.isArray(lBucket?.vocab) ? lBucket.vocab : [])],
+        grammar: [...(Array.isArray(lBucket?.grammar) ? lBucket.grammar : [])],
+        confusables: [...(Array.isArray(lBucket?.confusables) ? lBucket.confusables : [])],
+        mockQuestions: [...(Array.isArray(lBucket?.mockQuestions) ? lBucket.mockQuestions : [])],
+        news: [...(Array.isArray(lBucket?.news) ? lBucket.news : [])],
+        updatedAt: lBucket?.updatedAt || null,
+      };
+      if (rBucket && typeof rBucket === 'object') {
+        mergeCustomArrays(target, rBucket);
+        if (rBucket.updatedAt && (!target.updatedAt || rBucket.updatedAt > target.updatedAt)) {
+          target.updatedAt = rBucket.updatedAt;
+        }
+      }
+      out.customContent[key] = target;
+    });
+
+    // Chat sessions (giữ phiên mới hơn hoặc nhiều tin nhắn hơn)
+    [1, 2, 3, 4, 5, 6].forEach((lvl) => {
+      const key = String(lvl);
+      const lc = local.chatSessions[key] || local.chatSessions[lvl];
+      const rc = remote.chatSessions[key] || remote.chatSessions[lvl];
+      if (!lc && !rc) return;
+      if (!lc) {
+        out.chatSessions[key] = rc;
+      } else if (!rc) {
+        out.chatSessions[key] = lc;
+      } else {
+        const lTs = Number(lc.updatedAt) || 0;
+        const rTs = Number(rc.updatedAt) || 0;
+        if (rTs > lTs) {
+          out.chatSessions[key] = rc;
+        } else if (lTs > rTs) {
+          out.chatSessions[key] = lc;
+        } else {
+          const lLen = Array.isArray(lc.messages) ? lc.messages.length : 0;
+          const rLen = Array.isArray(rc.messages) ? rc.messages.length : 0;
+          out.chatSessions[key] = rLen > lLen ? rc : lc;
+        }
+      }
+    });
+
+    return out;
+  }
+
+  function prepareCloudSyncPayload(srcState) {
+    const clean = normalizeStateObject(JSON.parse(JSON.stringify(srcState || {})));
+    const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+    const byteLen = (obj) => {
+      const str = JSON.stringify(obj);
+      return encoder ? encoder.encode(str).byteLength : str.length * 2;
+    };
+
+    const trimChats = (limit) => {
+      if (!clean.chatSessions || typeof clean.chatSessions !== 'object') return;
+      Object.keys(clean.chatSessions).forEach((k) => {
+        const sess = clean.chatSessions[k];
+        if (sess && Array.isArray(sess.messages) && sess.messages.length > limit) {
+          sess.messages = sess.messages.slice(-limit);
+        }
+      });
+    };
+
+    trimChats(12);
+    if (byteLen(clean) > 220000) trimChats(4);
+    if (byteLen(clean) > 220000) clean.chatSessions = {};
+    if (byteLen(clean) > 220000 && Array.isArray(clean.mistakes) && clean.mistakes.length > 150) {
+      clean.mistakes = clean.mistakes.slice(0, 150);
+    }
+    return clean;
   }
 
   function loadApiConfig() {
@@ -4521,13 +4770,14 @@ const HSK_EXTRA_VOCAB = {
     if (!proxyUrl) return false;
     updateSyncStatusLabel('☁️ Đang lưu lên đám mây...');
     try {
+      const syncState = prepareCloudSyncPayload(state);
       const res = await fetch(`${proxyUrl}/user/progress`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${userSession.token}`,
         },
-        body: JSON.stringify({ state }),
+        body: JSON.stringify({ state: syncState }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok) {
@@ -4563,11 +4813,26 @@ const HSK_EXTRA_VOCAB = {
       if (!data?.ok) return false;
 
       if (data.state && typeof data.state === 'object') {
-        state = normalizeStateObject(data.state);
-        saveState(true);
-        lastCloudSyncAt = data.updatedAt || Date.now();
-        applyAuthUI();
-        renderAll();
+        const remoteNormalized = normalizeStateObject(data.state);
+        if (hasMeaningfulProgress(state)) {
+          const merged = mergeLearningStates(state, remoteNormalized);
+          const remoteStr = JSON.stringify(prepareCloudSyncPayload(remoteNormalized));
+          const mergedStr = JSON.stringify(prepareCloudSyncPayload(merged));
+          state = merged;
+          saveState(true);
+          lastCloudSyncAt = data.updatedAt || Date.now();
+          applyAuthUI();
+          renderAll();
+          if (mergedStr !== remoteStr) {
+            await pushCloudProgress(true);
+          }
+        } else {
+          state = remoteNormalized;
+          saveState(true);
+          lastCloudSyncAt = data.updatedAt || Date.now();
+          applyAuthUI();
+          renderAll();
+        }
         return true;
       }
       if (opts.uploadLocalIfCloudEmpty) {
@@ -5292,92 +5557,7 @@ const HSK_EXTRA_VOCAB = {
           throw new Error('Cấu trúc file sao lưu không khớp với HSK Hub.');
         }
 
-        // Merge SRS (keep newer lastRated if both exist)
-        if (incoming.srs && typeof incoming.srs === 'object') {
-          Object.entries(incoming.srs).forEach(([k, v]) => {
-            if (!v || typeof v !== 'object') return;
-            const cur = state.srs[k];
-            if (!cur || (Number(v.lastRated) || 0) >= (Number(cur.lastRated) || 0)) {
-              state.srs[k] = v;
-            }
-          });
-        }
-
-        // Merge masteredGrammar
-        if (incoming.masteredGrammar && typeof incoming.masteredGrammar === 'object') {
-          Object.entries(incoming.masteredGrammar).forEach(([k, v]) => {
-            if (v) state.masteredGrammar[k] = true;
-          });
-        }
-
-        // Merge mockScores
-        if (incoming.mockScores && typeof incoming.mockScores === 'object') {
-          Object.entries(incoming.mockScores).forEach(([lvl, arr]) => {
-            if (!Array.isArray(arr)) return;
-            const existing = Array.isArray(state.mockScores[lvl]) ? state.mockScores[lvl] : [];
-            const seen = new Set(existing.map((s) => `${s.date}|${s.skill}|${s.score}|${s.total}`));
-            const merged = [...existing];
-            arr.forEach((s) => {
-              if (!s || typeof s !== 'object') return;
-              const sig = `${s.date}|${s.skill}|${s.score}|${s.total}`;
-              if (!seen.has(sig)) {
-                seen.add(sig);
-                merged.push(s);
-              }
-            });
-            state.mockScores[lvl] = merged;
-          });
-        }
-
-        // Merge mistakes (deduplicate by id)
-        if (Array.isArray(incoming.mistakes)) {
-          const map = new Map(state.mistakes.map((m) => [m.id, m]));
-          incoming.mistakes.forEach((m) => {
-            if (m && m.id && !map.has(m.id)) map.set(m.id, m);
-          });
-          state.mistakes = Array.from(map.values());
-        }
-
-        // Merge customContent
-        if (incoming.customContent && typeof incoming.customContent === 'object') {
-          [1, 2, 3, 4, 5, 6].forEach((lvl) => {
-            const incLvl = incoming.customContent[lvl] || incoming.customContent[String(lvl)];
-            if (!incLvl || typeof incLvl !== 'object') return;
-            const target = ensureCustomBucket(lvl);
-            mergeCustomArrays(target, incLvl);
-            if (incLvl.updatedAt && (!target.updatedAt || incLvl.updatedAt > target.updatedAt)) {
-              target.updatedAt = incLvl.updatedAt;
-            }
-          });
-        }
-
-        // Merge chatSessions
-        if (incoming.chatSessions && typeof incoming.chatSessions === 'object') {
-          [1, 2, 3, 4, 5, 6].forEach((lvl) => {
-            const incChat = incoming.chatSessions[lvl] || incoming.chatSessions[String(lvl)];
-            if (!incChat || typeof incChat !== 'object') return;
-            const cur = state.chatSessions[String(lvl)];
-            if (!cur || !Array.isArray(cur.messages) || cur.messages.length === 0) {
-              state.chatSessions[String(lvl)] = incChat;
-            }
-          });
-        }
-
-        // Merge streak safely
-        if (incoming.streak && typeof incoming.streak === 'object') {
-          const incCount = Number(incoming.streak.count) || 0;
-          const incDate = incoming.streak.lastStudyDate || null;
-          if (!state.streak.lastStudyDate || (incDate && incDate > state.streak.lastStudyDate)) {
-            state.streak = { count: incCount, lastStudyDate: incDate };
-          } else if (incDate === state.streak.lastStudyDate && incCount > state.streak.count) {
-            state.streak.count = incCount;
-          }
-        }
-
-        if ([1, 2, 3, 4, 5, 6].includes(Number(incoming.activeLevel))) {
-          state.activeLevel = Number(incoming.activeLevel);
-        }
-
+        state = mergeLearningStates(state, incoming);
         saveState();
         renderAll();
         showToast('Nhập dữ liệu sao lưu thành công!', 'success');
@@ -6613,6 +6793,9 @@ const HSK_EXTRA_VOCAB = {
           userAnswer: evalRes.userDisplay,
           wrongAt: new Date().toISOString(),
         };
+        if (state.deletedMistakeIds && typeof state.deletedMistakeIds === 'object') {
+          delete state.deletedMistakeIds[q.id];
+        }
         const existingIdx = state.mistakes.findIndex((m) => m.id === q.id);
         if (existingIdx >= 0) {
           state.mistakes[existingIdx] = mistakeEntry;
@@ -8869,6 +9052,10 @@ Trả lời súc tích, dễ nhớ.`;
       if (removeBtn) {
         const mId = removeBtn.dataset.mistakeRemove;
         state.mistakes = state.mistakes.filter((m) => m.id !== mId);
+        if (!state.deletedMistakeIds || typeof state.deletedMistakeIds !== 'object') {
+          state.deletedMistakeIds = {};
+        }
+        state.deletedMistakeIds[mId] = Date.now();
         saveState();
         renderDashboard();
         renderMistakesNotebook();

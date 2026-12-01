@@ -1,5 +1,5 @@
 /* Service Worker for HSK Learning & Practice Hub (Network-First for latest PC/mobile updates) */
-const CACHE_NAME = 'hsk-hub-shell-v7';
+const CACHE_NAME = 'hsk-hub-shell-v8';
 const CORE_ASSETS = [
   './',
   './index.html',
