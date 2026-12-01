@@ -14,9 +14,18 @@
   }
 
   const STATE_KEY = 'hsk_hub_state_v1';
+  const GUEST_STATE_KEY = 'hsk_hub_state_guest_v1';
+  const GUEST_MODE_KEY = 'hsk_hub_guest_mode_v1';
   const API_CONFIG_KEY = 'hsk_hub_api_config_v1';
   const ADMIN_SESSION_KEY = 'hsk_hub_admin_session_v1';
   const USER_SESSION_KEY = 'hsk_hub_user_session_v1';
+  let isGuestMode = (() => {
+    try {
+      return sessionStorage.getItem(GUEST_MODE_KEY) === '1';
+    } catch (_) {
+      return false;
+    }
+  })();
   const DEFAULT_PROXY_URL = 'https://hsk-gemini-proxy.ngcthnh-trn1628.workers.dev';
   const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
   const FALLBACK_GEMINI_MODELS = [
@@ -470,6 +479,9 @@
     if (userSession?.user?.username && userSession.user.role !== 'admin') {
       return `hsk_hub_state_user_${userSession.user.username}`;
     }
+    if (isGuestMode) {
+      return GUEST_STATE_KEY;
+    }
     return STATE_KEY;
   }
 
@@ -617,9 +629,25 @@
     return Boolean(isAdmin() || isUserLoggedIn());
   }
 
+  function setGuestMode(active) {
+    isGuestMode = Boolean(active);
+    try {
+      if (isGuestMode) {
+        sessionStorage.setItem(GUEST_MODE_KEY, '1');
+      } else {
+        sessionStorage.removeItem(GUEST_MODE_KEY);
+      }
+    } catch (_) {}
+  }
+
   function applyAuthGate() {
-    const locked = !isAuthenticated();
+    const authed = isAuthenticated();
+    const guestActive = !authed && isGuestMode;
+    const locked = !authed && !guestActive;
     document.body.classList.toggle('auth-locked', locked);
+    document.body.classList.toggle('mode-guest', guestActive);
+    const guestBanner = $('guest-trial-banner');
+    if (guestBanner) guestBanner.classList.toggle('hidden', !guestActive);
     if (locked) {
       if ($('input-login-password')) $('input-login-password').value = '';
       if ($('panel-auth-register')?.classList.contains('hidden')) {
@@ -627,6 +655,77 @@
         $('tab-auth-register')?.classList.remove('active');
       }
     }
+  }
+
+  function updateAiQuotaBadge({ unlimited = false, remaining = null, limit = 20, hidden = false } = {}) {
+    const badge = $('ai-quota-badge');
+    if (!badge) return;
+    if (hidden) {
+      badge.classList.add('hidden');
+      badge.classList.remove('is-low');
+      return;
+    }
+    badge.classList.remove('hidden');
+    if (unlimited) {
+      badge.textContent = '🤖 AI: Admin';
+      badge.title = 'Quyền Admin — không giới hạn lượt AI hằng ngày';
+      badge.classList.remove('is-low');
+      return;
+    }
+    const maxVal = Math.max(1, Number(limit) || 20);
+    const remVal = remaining === null || remaining === undefined ? maxVal : Math.max(0, Number(remaining) || 0);
+    badge.textContent = `🤖 AI: ${remVal}/${maxVal}`;
+    badge.title = `Còn ${remVal}/${maxVal} lượt AI miễn phí hôm nay (tự làm mới 00:00)`;
+    badge.classList.toggle('is-low', remVal <= 3);
+  }
+
+  async function refreshAiQuotaBadge() {
+    if (isAdmin() && adminSession?.token) {
+      updateAiQuotaBadge({ unlimited: true, hidden: false });
+      return;
+    }
+    if (!isUserLoggedIn() || !userSession?.token) {
+      updateAiQuotaBadge({ hidden: true });
+      return;
+    }
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl) {
+      updateAiQuotaBadge({ hidden: true });
+      return;
+    }
+    try {
+      const res = await fetch(`${proxyUrl}/user/ai-quota`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${userSession.token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (data?.ok) {
+        updateAiQuotaBadge({
+          unlimited: Boolean(data.unlimited),
+          remaining: data.remaining,
+          limit: data.limit || 20,
+          hidden: false,
+        });
+      }
+    } catch (_) {}
+  }
+
+  function enterGuestTrialMode() {
+    setGuestMode(true);
+    state = loadState();
+    applyRoleUI();
+    applyAuthUI();
+    renderAll();
+    updateAiQuotaBadge({ hidden: true });
+    showToast('Đã vào chế độ Học thử! Bạn có thể làm Kiểm tra đầu vào hoặc học ngay.', 'info');
+  }
+
+  function exitGuestTrialToAuth(tab = 'register') {
+    setGuestMode(false);
+    applyAuthGate();
+    updateAiQuotaBadge({ hidden: true });
+    switchAuthTab(tab);
   }
 
   function applyRoleUI() {
@@ -663,6 +762,7 @@
         if (data && data.ok && data.role === 'admin') {
           currentRole = 'admin';
           applyRoleUI();
+          refreshAiQuotaBadge();
           return;
         }
       }
@@ -673,10 +773,12 @@
 
   function logoutAdmin() {
     clearAdminSession();
+    setGuestMode(false);
     closeApiModal();
     closeAdminUsersModal();
     applyRoleUI();
     applyAuthUI();
+    updateAiQuotaBadge({ hidden: true });
     switchAuthTab('login');
     showToast('Đã đăng xuất tài khoản Admin.', 'info');
   }
@@ -797,7 +899,7 @@
 
   function openUserAuthModal() {
     if (!isUserLoggedIn()) {
-      applyAuthGate();
+      exitGuestTrialToAuth('login');
       return;
     }
     const modal = $('modal-user-auth');
@@ -933,6 +1035,7 @@
           });
           applyAuthUI();
           pullCloudProgress({ uploadLocalIfCloudEmpty: true });
+          refreshAiQuotaBadge();
           return;
         }
       }
@@ -988,11 +1091,13 @@
 
       if (data.role === 'admin') {
         clearUserSession();
+        setGuestMode(false);
         saveAdminSession({ token: data.token, expiresAt: data.expiresAt });
         currentRole = 'admin';
         state = loadState();
         applyRoleUI();
         applyAuthUI();
+        refreshAiQuotaBadge();
         renderAll();
         if ($('input-login-password')) $('input-login-password').value = '';
         if (statusEl) {
@@ -1004,6 +1109,7 @@
       }
 
       clearAdminSession();
+      setGuestMode(false);
       currentRole = 'user';
       saveUserSession({
         token: data.token,
@@ -1013,6 +1119,7 @@
       state = loadState();
       applyRoleUI();
       applyAuthUI();
+      refreshAiQuotaBadge();
       renderAll();
       await pullCloudProgress({ uploadLocalIfCloudEmpty: false });
       if ($('input-login-password')) $('input-login-password').value = '';
@@ -1086,17 +1193,27 @@
       }
 
       clearAdminSession();
+      const guestSnapshot = isGuestMode ? loadState(GUEST_STATE_KEY) : null;
+      setGuestMode(false);
       currentRole = 'user';
       saveUserSession({
         token: data.token,
         expiresAt: data.expiresAt,
         user: data.user,
       });
-      state = loadState();
+      const baseState = loadState();
+      state =
+        guestSnapshot && Core.hasMeaningfulProgress(guestSnapshot)
+          ? Core.mergeLearningStates(baseState, guestSnapshot, HSK_LEGACY_VOCAB_ID_MAP)
+          : baseState;
+      try {
+        localStorage.removeItem(GUEST_STATE_KEY);
+      } catch (_) {}
       saveState(true);
       await pushCloudProgress(true);
       applyRoleUI();
       applyAuthUI();
+      refreshAiQuotaBadge();
       renderAll();
       if ($('input-reg-password')) $('input-reg-password').value = '';
       if ($('input-reg-confirm')) $('input-reg-confirm').value = '';
@@ -1129,10 +1246,12 @@
       } catch (_) {}
     }
     clearUserSession();
+    setGuestMode(false);
     closeUserAuthModal();
     state = loadState();
     applyAuthUI();
     applyRoleUI();
+    updateAiQuotaBadge({ hidden: true });
     switchAuthTab('login');
     showToast('Đã đăng xuất tài khoản.', 'info');
   }
@@ -4320,6 +4439,11 @@ Trả về JSON đúng cấu trúc:
     }
 
     const useDirectKey = Boolean(key);
+    if (!useDirectKey && !isAuthenticated()) {
+      throw new Error(
+        'Tính năng AI cần đăng nhập tài khoản miễn phí (20 lượt/ngày). Các mục học từ vựng, SRS, ngữ pháp, viết nét & thi thử vẫn dùng tự do.'
+      );
+    }
     const headers = { 'Content-Type': 'application/json' };
     if (!useDirectKey) {
       headers['X-AI-Feature'] = String(feature || 'general');
@@ -4352,6 +4476,24 @@ Trả về JSON đúng cấu trúc:
       const rawText = await res.text();
       lastRes = res;
       lastRaw = rawText;
+
+      const hdrRemaining = res.headers.get('X-AI-Quota-Remaining');
+      const hdrLimit = res.headers.get('X-AI-Quota-Limit');
+      if (hdrRemaining !== null && hdrLimit !== null && !isAdmin()) {
+        updateAiQuotaBadge({
+          unlimited: false,
+          remaining: Number(hdrRemaining),
+          limit: Number(hdrLimit),
+          hidden: false,
+        });
+      }
+
+      const quotaExceeded =
+        res.status === 429 &&
+        (res.headers.get('X-AI-Quota-Exceeded') === '1' || /quotaExceeded|hạn mức AI/i.test(rawText));
+      if (quotaExceeded) {
+        return { ok: false, status: 429, rawText };
+      }
 
       if (res.ok || (res.status !== 503 && res.status !== 429 && res.status !== 404)) {
         return { ok: res.ok, status: res.status, rawText };
@@ -5037,6 +5179,15 @@ Trả lời súc tích, dễ nhớ.`;
       if (toggle) toggle.textContent = show ? 'Ẩn' : 'Hiện';
     });
     $('btn-user-login-submit')?.addEventListener('click', handleUserLogin);
+    $('btn-guest-trial')?.addEventListener('click', enterGuestTrialMode);
+    $('btn-guest-open-placement')?.addEventListener('click', () => {
+      if (PlatformUI?.openPlacementModal) {
+        PlatformUI.openPlacementModal();
+      } else {
+        $('btn-open-placement')?.click();
+      }
+    });
+    $('btn-guest-open-auth')?.addEventListener('click', () => exitGuestTrialToAuth('register'));
     $('input-login-password')?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();

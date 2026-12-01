@@ -8,6 +8,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="HSK Hub" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' https://hsk-gemini-proxy.ngcthnh-trn1628.workers.dev data: blob:; connect-src 'self' https://hsk-gemini-proxy.ngcthnh-trn1628.workers.dev https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self';"
+  />
   <title>HSK Learning &amp; Practice Hub (HSK 1–6)</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
@@ -23,7 +27,12 @@
     href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap"
     rel="stylesheet"
   />
-  <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.5/dist/hanzi-writer.min.js" defer></script>
+  <script
+    src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.5/dist/hanzi-writer.min.js"
+    integrity="sha384-p2WzfM2NW1JYnm3bFTXjUZyzgPx3NMnP4qIJN5M+PqItIAWRvwKyM7f/ZdFLFUad"
+    crossorigin="anonymous"
+    defer
+  ></script>
   <link rel="stylesheet" href="style.css" />
   <script src="data/hsk-data.js" defer></script>
   <script src="core/srs-engine.js" defer></script>
@@ -169,6 +178,16 @@
         <p class="auth-gate-note">
           Đăng nhập để vào học và tự động đồng bộ tiến độ HSK trên mọi thiết bị.
         </p>
+
+        <div class="auth-guest-divider" aria-hidden="true"><span>hoặc trải nghiệm trước</span></div>
+        <div class="auth-guest-cta">
+          <button type="button" id="btn-guest-trial" class="btn btn-outline btn-guest-trial">
+            ✨ Học thử &amp; Kiểm tra đầu vào ngay (chưa cần đăng nhập)
+          </button>
+          <p class="auth-guest-hint muted-meta">
+            Toàn bộ từ vựng, SRS, ngữ pháp, viết nét &amp; thi thử miễn phí trên trình duyệt; tạo tài khoản bất kỳ lúc nào để đồng bộ đám mây.
+          </p>
+        </div>
       </div>
     </div>
   </section>
@@ -204,6 +223,9 @@
         </button>
         <span id="streak-badge" class="pill-badge streak-badge" title="Chuỗi ngày học liên tiếp">
           🔥 0 ngày
+        </span>
+        <span id="ai-quota-badge" class="pill-badge ai-quota-pill hidden" title="Hạn mức AI miễn phí hôm nay">
+          🤖 AI: --/20
         </span>
         <button
           type="button"
@@ -292,6 +314,21 @@
         </button>
         <button type="button" id="btn-admin-logout" class="btn btn-outline btn-sm">
           🚪 Đăng xuất
+        </button>
+      </div>
+    </section>
+
+    <section id="guest-trial-banner" class="guest-trial-banner card hidden" aria-label="Chế độ học thử">
+      <div class="guest-trial-copy">
+        <span class="pill-badge">👋 Chế độ Học thử</span>
+        <span class="muted-meta">Tiến độ đang lưu tạm trên thiết bị này. Đăng nhập hoặc tạo tài khoản miễn phí để dùng AI Companion (20 lượt/ngày) và đồng bộ nhiều thiết bị.</span>
+      </div>
+      <div class="guest-trial-actions">
+        <button type="button" id="btn-guest-open-placement" class="btn btn-outline btn-sm">
+          🎯 Đánh giá đầu vào
+        </button>
+        <button type="button" id="btn-guest-open-auth" class="btn btn-primary btn-sm">
+          ☁️ Đăng nhập / Đăng ký để đồng bộ
         </button>
       </div>
     </section>

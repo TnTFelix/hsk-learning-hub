@@ -4039,14 +4039,14 @@ body.role-admin #btn-user-auth {
 }
 
 
-/* === Step 4: HSK 3.0, Custom Vocab, Grammar Diagrams, Lookup, Analytics & CMS === */
+/* === Step 4 + Phase 1: Design Token Alignment, Guest Trial & AI Quota UI === */
 .hsk30-note {
   margin: 0.75rem 0;
   padding: 0.65rem 0.9rem;
-  border-radius: 10px;
-  border: 1px solid var(--border-color, #e2e8f0);
-  background: var(--surface-alt, rgba(59, 130, 246, 0.06));
-  color: var(--text-secondary, #475569);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--teal-soft);
+  color: var(--text);
   font-size: 0.875rem;
   line-height: 1.5;
 }
@@ -4054,9 +4054,9 @@ body.role-admin #btn-user-auth {
 .custom-vocab-box {
   margin-top: 0.75rem;
   padding: 0.85rem 1rem;
-  border-radius: 12px;
-  border: 1px dashed var(--border-color, #cbd5e1);
-  background: var(--surface-alt, #f8fafc);
+  border-radius: var(--radius);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
@@ -4069,35 +4069,35 @@ body.role-admin #btn-user-auth {
   gap: 0.45rem;
   margin: 0.75rem 0;
   padding: 0.75rem;
-  border-radius: 10px;
-  background: var(--surface-alt, #f8fafc);
-  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
 }
 
 .gd-block {
   display: inline-flex;
   align-items: center;
   padding: 0.35rem 0.7rem;
-  border-radius: 8px;
-  background: var(--card-bg, #ffffff);
-  border: 1px solid var(--border-color, #cbd5e1);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
   font-size: 0.875rem;
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--text);
 }
 
 .gd-plus {
   font-weight: 700;
-  color: var(--accent, #2563eb);
+  color: var(--teal);
   font-size: 0.95rem;
 }
 
 .grammar-mistake-box {
   margin: 0.75rem 0;
   padding: 0.75rem 0.9rem;
-  border-radius: 10px;
-  border: 1px solid var(--border-color, #e2e8f0);
-  background: var(--card-bg, #ffffff);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
@@ -4105,31 +4105,31 @@ body.role-admin #btn-user-auth {
 }
 
 .gm-wrong {
-  color: #dc2626;
-  background: rgba(220, 38, 38, 0.08);
+  color: var(--danger);
+  background: var(--danger-soft);
   padding: 0.4rem 0.65rem;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 .gm-right {
-  color: #15803d;
-  background: rgba(22, 163, 74, 0.08);
+  color: var(--success);
+  background: var(--success-soft);
   padding: 0.4rem 0.65rem;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 .grammar-drill {
   margin-top: 0.85rem;
   padding: 0.85rem;
-  border-radius: 10px;
-  border: 1px solid var(--border-color, #e2e8f0);
-  background: var(--surface-alt, #f8fafc);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
 }
 
 .gm-drill-title {
   font-weight: 600;
   margin-bottom: 0.5rem;
-  color: var(--text-primary, #0f172a);
+  color: var(--text);
 }
 
 .hw-history-badge {
@@ -4137,35 +4137,36 @@ body.role-admin #btn-user-auth {
   align-items: center;
   gap: 0.35rem;
   padding: 0.25rem 0.65rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 0.8rem;
   font-weight: 600;
-  background: rgba(37, 99, 235, 0.1);
-  color: var(--accent, #2563eb);
-  border: 1px solid rgba(37, 99, 235, 0.2);
+  background: var(--teal-soft);
+  color: var(--teal-hover);
+  border: 1px solid rgba(13, 148, 136, 0.25);
 }
 
 .lookup-word {
   cursor: pointer;
-  border-bottom: 1px dashed var(--accent, #3b82f6);
+  border-bottom: 1px dashed var(--teal);
   border-radius: 3px;
   padding: 0 2px;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
 
 .lookup-word:hover,
 .lookup-word:focus-visible {
-  background: rgba(59, 130, 246, 0.14);
-  outline: none;
+  background: var(--teal-soft);
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
 }
 
 .news-lookup-popover {
   margin-top: 0.75rem;
   padding: 0.8rem 1rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-color, #cbd5e1);
-  background: var(--card-bg, #ffffff);
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
 }
 
 .lookup-pop-head {
@@ -4175,29 +4176,30 @@ body.role-admin #btn-user-auth {
   gap: 0.5rem;
   font-weight: 700;
   margin-bottom: 0.35rem;
+  color: var(--text);
 }
 
 .lookup-pop-meaning {
   font-size: 0.9rem;
-  color: var(--text-secondary, #334155);
+  color: var(--muted);
   line-height: 1.45;
 }
 
 .news-summary-box {
   margin-top: 0.85rem;
   padding: 0.85rem 1rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-color, #e2e8f0);
-  background: var(--surface-alt, #f8fafc);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
 }
 
 .mock-history-box,
 .placement-history-box {
   margin-top: 1rem;
   padding: 0.9rem 1rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-color, #e2e8f0);
-  background: var(--surface-alt, #f8fafc);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
 }
 
 .score-history-bars {
@@ -4223,19 +4225,19 @@ body.role-admin #btn-user-auth {
   max-width: 36px;
   min-height: 8px;
   border-radius: 6px 6px 2px 2px;
-  background: linear-gradient(180deg, var(--accent, #2563eb), #60a5fa);
-  transition: height 0.25s ease;
+  background: linear-gradient(180deg, var(--teal), var(--teal-hover));
+  transition: transform var(--motion-normal) var(--ease-standard), opacity var(--motion-normal) var(--ease-standard);
 }
 
 .sh-val {
   font-size: 0.75rem;
   font-weight: 700;
-  color: var(--text-primary, #0f172a);
+  color: var(--text);
 }
 
 .sh-lbl {
   font-size: 0.72rem;
-  color: var(--text-muted, #64748b);
+  color: var(--muted);
   text-align: center;
   white-space: nowrap;
 }
@@ -4247,7 +4249,7 @@ body.role-admin #btn-user-auth {
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.45rem 0;
-  border-bottom: 1px solid var(--border-color, #e2e8f0);
+  border-bottom: 1px solid var(--border);
   font-size: 0.875rem;
 }
 
@@ -4257,9 +4259,9 @@ body.role-admin #btn-user-auth {
 
 .listening-cloze-prompt {
   padding: 0.85rem 1rem;
-  border-radius: 10px;
-  border: 1px solid var(--border-color, #e2e8f0);
-  background: var(--surface-alt, #f8fafc);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
   font-size: 1.05rem;
   line-height: 1.65;
   margin-bottom: 0.75rem;
@@ -4271,31 +4273,31 @@ body.role-admin #btn-user-auth {
   gap: 0.45rem;
   margin: 0.65rem 0;
   padding: 0.65rem;
-  border-radius: 10px;
-  border: 1px dashed var(--border-color, #cbd5e1);
-  background: var(--surface-alt, #f8fafc);
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-subtle);
   min-height: 44px;
 }
 
 .wl-errors-box {
   margin-top: 0.75rem;
   padding: 0.8rem 0.95rem;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid rgba(220, 38, 38, 0.28);
-  background: rgba(220, 38, 38, 0.06);
+  background: var(--danger-soft);
 }
 
 .wl-errors-box.is-clean {
   border-color: rgba(22, 163, 74, 0.3);
-  background: rgba(22, 163, 74, 0.07);
+  background: var(--success-soft);
 }
 
 .wl-suggestions-box {
   margin-top: 0.65rem;
   padding: 0.8rem 0.95rem;
-  border-radius: 10px;
-  border: 1px solid rgba(37, 99, 235, 0.25);
-  background: rgba(37, 99, 235, 0.05);
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(13, 148, 136, 0.28);
+  background: var(--teal-soft);
 }
 
 .analytics-kpi-grid {
@@ -4307,13 +4309,103 @@ body.role-admin #btn-user-auth {
 
 .cms-form-card {
   padding: 1rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-color, #e2e8f0);
-  background: var(--surface-alt, #f8fafc);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
   margin-bottom: 1rem;
+}
+
+/* Guest Trial & AI Quota UI (Phase 1 Batch 1) */
+.auth-guest-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.9rem 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.auth-guest-divider::before,
+.auth-guest-divider::after {
+  content: '';
+  flex: 1 1 0;
+  height: 1px;
+  background: var(--border);
+}
+
+.auth-guest-cta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.btn-guest-trial {
+  width: 100%;
+  justify-content: center;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.4;
+  min-height: 44px;
+  padding: 0.65rem 1rem;
+  border-color: var(--teal);
+  color: var(--teal-hover);
+  background: var(--teal-soft);
+  font-weight: 600;
+}
+
+.btn-guest-trial:hover {
+  background: var(--teal);
+  color: #ffffff;
+}
+
+.auth-guest-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  text-align: center;
+  line-height: 1.45;
+}
+
+.guest-trial-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid rgba(13, 148, 136, 0.28);
+  background: var(--teal-soft);
+}
+
+.guest-trial-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 320px;
+}
+
+.guest-trial-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ai-quota-pill {
+  background: var(--teal-soft);
+  color: var(--teal-hover);
+  border: 1px solid rgba(13, 148, 136, 0.25);
+  font-weight: 600;
+}
+
+.ai-quota-pill.is-low {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: rgba(217, 119, 6, 0.35);
 }
 
 @media (max-width: 600px) {
@@ -4339,7 +4431,16 @@ body.role-admin #btn-user-auth {
   .cms-form-card,
   .custom-vocab-box,
   .mock-history-box,
-  .placement-history-box {
+  .placement-history-box,
+  .guest-trial-banner {
     padding: 0.75rem;
+  }
+
+  .guest-trial-actions {
+    width: 100%;
+  }
+
+  .guest-trial-actions .btn {
+    flex: 1 1 auto;
   }
 }
