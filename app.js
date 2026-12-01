@@ -5554,6 +5554,102 @@ const HSK_EXTRA_VOCAB = {
       .trim();
   }
 
+  let ttsAudioEl = null;
+  let ttsPlaySeq = 0;
+
+  function splitTextForAudioTts(text, maxLen = 150) {
+    const clean = String(text || '').trim();
+    if (!clean) return [];
+    if (clean.length <= maxLen) return [clean];
+
+    const parts = clean
+      .split(/(?<=[。！？!?；;\n])/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const chunks = [];
+    let current = '';
+
+    const pushCurrent = () => {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+    };
+
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      if (part.length > maxLen) {
+        pushCurrent();
+        for (let offset = 0; offset < part.length; offset += maxLen) {
+          chunks.push(part.slice(offset, offset + maxLen));
+        }
+        continue;
+      }
+      if (!current) {
+        current = part;
+      } else if (current.length + 1 + part.length <= maxLen) {
+        current += ` ${part}`;
+      } else {
+        pushCurrent();
+        current = part;
+      }
+    }
+    pushCurrent();
+    return chunks;
+  }
+
+  function playAudioTtsFallback(cleanText, rate = 1.0) {
+    const chunks = splitTextForAudioTts(cleanText, 150);
+    if (!chunks.length) return;
+
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl) {
+      showToast('Không thể phát âm trên trình duyệt này.', 'error');
+      return;
+    }
+
+    ttsPlaySeq += 1;
+    const mySeq = ttsPlaySeq;
+    const safeRate = Math.min(2.0, Math.max(0.5, Number(rate) || 1.0));
+    let errorShown = false;
+
+    if (!ttsAudioEl) {
+      ttsAudioEl = new Audio();
+      ttsAudioEl.preload = 'auto';
+    }
+
+    const notifyError = () => {
+      if (mySeq !== ttsPlaySeq || errorShown) return;
+      errorShown = true;
+      showToast('Không thể phát âm thanh lúc này. Hãy thử mở bằng Chrome/Safari.', 'error');
+    };
+
+    const playChunk = (idx) => {
+      if (mySeq !== ttsPlaySeq || idx >= chunks.length) return;
+      const chunk = chunks[idx];
+      const audioUrl = `${proxyUrl}/tts?lang=zh-CN&text=${encodeURIComponent(chunk)}`;
+
+      ttsAudioEl.onended = () => {
+        if (mySeq !== ttsPlaySeq) return;
+        playChunk(idx + 1);
+      };
+      ttsAudioEl.onerror = () => {
+        notifyError();
+      };
+      ttsAudioEl.src = audioUrl;
+      ttsAudioEl.playbackRate = safeRate;
+
+      const p = ttsAudioEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          notifyError();
+        });
+      }
+    };
+
+    playChunk(0);
+  }
+
   function speakChinese(text, rate = 1.0) {
     let clean = String(text || '').trim();
     if (/[\u4e00-\u9fff]/.test(clean)) {
@@ -5564,30 +5660,58 @@ const HSK_EXTRA_VOCAB = {
         .trim();
     }
     if (!clean) return;
-    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-      showToast('Trình duyệt không hỗ trợ đọc giọng nói (SpeechSynthesis).', 'error');
+
+    stopSpeaking();
+
+    const ua = navigator.userAgent || '';
+    const isInAppWebView =
+      /(Zalo|FBAN|FBAV|Messenger|Instagram|Line|MicroMessenger|BytedanceWebview|TikTok|; wv\))/i.test(
+        ua
+      );
+    const hasSpeech =
+      'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+
+    if (!hasSpeech) {
+      playAudioTtsFallback(clean, rate);
       return;
     }
+
     try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(clean);
-      utter.lang = 'zh-CN';
-      utter.rate = rate;
       const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
       const zhVoice =
         voices.find((v) => v.lang && v.lang.toLowerCase() === 'zh-cn') ||
         voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('zh'));
+
+      if (isInAppWebView && !zhVoice) {
+        playAudioTtsFallback(clean, rate);
+        return;
+      }
+
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = 'zh-CN';
+      utter.rate = rate;
       if (zhVoice) utter.voice = zhVoice;
       utter.onerror = (ev) => {
         if (ev && (ev.error === 'interrupted' || ev.error === 'canceled')) return;
+        playAudioTtsFallback(clean, rate);
       };
       window.speechSynthesis.speak(utter);
-    } catch (e) {
-      showToast('Không thể phát âm trên trình duyệt này.', 'error');
+    } catch (_) {
+      playAudioTtsFallback(clean, rate);
     }
   }
 
   function stopSpeaking() {
+    ttsPlaySeq += 1;
+    if (ttsAudioEl) {
+      try {
+        ttsAudioEl.pause();
+        ttsAudioEl.onended = null;
+        ttsAudioEl.onerror = null;
+        ttsAudioEl.removeAttribute('src');
+        ttsAudioEl.load();
+      } catch (_) {}
+    }
     if ('speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
