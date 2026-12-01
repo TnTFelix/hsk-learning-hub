@@ -33,14 +33,15 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <link rel="stylesheet" href="style.css" />
-  <script src="data/hsk-data.js" defer></script>
-  <script src="core/srs-engine.js" defer></script>
-  <script src="core/curriculum-engine.js" defer></script>
-  <script src="services/audio-service.js" defer></script>
-  <script src="services/ai-service.js" defer></script>
-  <script src="modules/platform-ui.js" defer></script>
-  <script src="app.js" defer></script>
+  <link rel="stylesheet" href="style.css?v=13" />
+  <script src="data/hsk-data.js?v=13" defer></script>
+  <script src="data/pinyin-data.js?v=13" defer></script>
+  <script src="core/srs-engine.js?v=13" defer></script>
+  <script src="core/curriculum-engine.js?v=13" defer></script>
+  <script src="services/audio-service.js?v=13" defer></script>
+  <script src="services/ai-service.js?v=13" defer></script>
+  <script src="modules/platform-ui.js?v=13" defer></script>
+  <script src="app.js?v=13" defer></script>
 </head>
 <body class="auth-locked">
   <section id="auth-gate-screen" class="auth-gate-screen" aria-label="Đăng nhập hoặc đăng ký tài khoản">
@@ -439,6 +440,7 @@
     </nav>
 
     <div id="skills-subnav" class="skills-subnav card hidden" role="tablist" aria-label="Kỹ năng HSK">
+      <button type="button" class="subnav-btn" data-skill-tab="pinyin" role="tab">🔤 Pinyin &amp; Thanh điệu</button>
       <button type="button" class="subnav-btn active" data-skill-tab="listening" role="tab">🎧 Luyện nghe</button>
       <button type="button" class="subnav-btn" data-skill-tab="chat" role="tab">🗣️ Nói &amp; AI 1-1</button>
       <button type="button" class="subnav-btn" data-skill-tab="news" role="tab">📖 Đọc thực tế</button>
@@ -913,6 +915,11 @@
           <div id="chat-mic-status" class="chat-mic-status muted-meta" aria-live="polite"></div>
         </div>
       </div>
+    </section>
+
+    <!-- Panel 6B: Pinyin & Tones (Level 0 Foundation) -->
+    <section id="panel-pinyin" class="tab-panel hidden" role="tabpanel">
+      <div id="pinyin-lab-root" class="pinyin-lab-root"></div>
     </section>
 
     <!-- Panel 7: Listening Lab -->

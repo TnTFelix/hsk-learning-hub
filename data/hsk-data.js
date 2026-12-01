@@ -3770,6 +3770,57 @@ const HSK30_STANDARDS = {
     }
   };
 
+  const HSK30_CANONICAL_LEVEL_OVERRIDES = {
+    '咖啡': 2,
+    '公共汽车': 2,
+    '希望': 2,
+    '数据': 4,
+    '创新': 5,
+    '平衡': 5,
+    '迭代': 6,
+    '兼顾': 6,
+  };
+
+  // Deduplicate cross-level vocab per HSK 3.0 (GF0025-2021) & preserve SRS legacy ID compatibility
+  const vocabByHanzi = new Map();
+  [1, 2, 3, 4, 5, 6].forEach((lvl) => {
+    const bucket = HSK_DEFAULT_DATA[lvl];
+    (bucket?.vocab || []).forEach((v) => {
+      if (!v || !v.hanzi) return;
+      if (!vocabByHanzi.has(v.hanzi)) vocabByHanzi.set(v.hanzi, []);
+      vocabByHanzi.get(v.hanzi).push({ lvl, item: v });
+    });
+  });
+
+  const remappedDupIds = {};
+  const removeIdsByLevel = { 1: new Set(), 2: new Set(), 3: new Set(), 4: new Set(), 5: new Set(), 6: new Set() };
+
+  vocabByHanzi.forEach((entries, hanzi) => {
+    if (entries.length <= 1) return;
+    const overrideLvl = HSK30_CANONICAL_LEVEL_OVERRIDES[hanzi];
+    const hasOverride = overrideLvl && entries.some((e) => e.lvl === overrideLvl);
+    const canonicalLvl = hasOverride ? overrideLvl : Math.min(...entries.map((e) => e.lvl));
+    const canonicalEntry = entries.find((e) => e.lvl === canonicalLvl) || entries[0];
+
+    entries.forEach((e) => {
+      if (e.item.id === canonicalEntry.item.id) return;
+      if (!canonicalEntry.item.radicalTip && e.item.radicalTip) {
+        canonicalEntry.item.radicalTip = e.item.radicalTip;
+      }
+      removeIdsByLevel[e.lvl].add(e.item.id);
+      remappedDupIds[e.item.id] = canonicalEntry.item.id;
+    });
+  });
+
+  Object.entries(HSK_LEGACY_VOCAB_ID_MAP).forEach(([legacyKey, targetId]) => {
+    if (remappedDupIds[targetId]) {
+      HSK_LEGACY_VOCAB_ID_MAP[legacyKey] = remappedDupIds[targetId];
+    }
+  });
+  Object.entries(remappedDupIds).forEach(([dupId, canonicalId]) => {
+    HSK_LEGACY_VOCAB_ID_MAP[dupId] = canonicalId;
+  });
+
   [1, 2, 3, 4, 5, 6].forEach((lvl) => {
     const bucket = HSK_DEFAULT_DATA[lvl];
     const std = HSK30_STANDARDS[lvl];
@@ -3779,7 +3830,31 @@ const HSK30_STANDARDS = {
     bucket.targetHanzi = std.targetHanzi;
     bucket.targetGrammar = std.targetGrammar;
 
+    const removeSet = removeIdsByLevel[lvl];
+    if (removeSet && removeSet.size > 0) {
+      bucket.vocab = (bucket.vocab || []).filter((v) => !removeSet.has(v.id));
+    }
+    const topicSet = new Set();
+    (bucket.vocab || []).forEach((v) => {
+      v.source = v.source || 'HSK 3.0 (GF0025-2021) · Biên soạn HSK Hub';
+      if (v.topic) topicSet.add(v.topic);
+    });
+    if (topicSet.size > 0) {
+      bucket.topics = Array.from(topicSet);
+    }
+
+    (bucket.confusables || []).forEach((c) => {
+      c.source = c.source || 'HSK 3.0 (GF0025-2021) · Biên soạn HSK Hub';
+    });
+    (bucket.mockQuestions || []).forEach((q) => {
+      q.source = q.source || 'HSK 3.0 (GF0025-2021) · Đề mô phỏng HSK Hub';
+    });
+    (bucket.news || []).forEach((n) => {
+      n.source = n.source || `HSK ${lvl} Graded Reader · Biên soạn HSK Hub`;
+    });
+
     (bucket.grammar || []).forEach((g) => {
+      g.source = g.source || 'HSK 3.0 (GF0025-2021) · Biên soạn HSK Hub';
       const firstEx = Array.isArray(g.examples) && g.examples[0] ? g.examples[0] : null;
       if (!g.example && firstEx) g.example = firstEx.hanzi;
       if (!g.structureDiagram) {

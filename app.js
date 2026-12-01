@@ -2137,7 +2137,7 @@
     }
   }
 
-  const SKILL_SUBTABS = ['listening', 'chat', 'news', 'writinglab', 'writing', 'grammar'];
+  const SKILL_SUBTABS = ['pinyin', 'listening', 'chat', 'news', 'writinglab', 'writing', 'grammar'];
 
   function switchTab(tab) {
     if (activeTab === 'chat' && tab !== 'chat') {
@@ -2179,6 +2179,7 @@
       'dashboard',
       'learn',
       'flashcards',
+      'pinyin',
       'listening',
       'chat',
       'news',
@@ -2200,6 +2201,8 @@
       ensureWritingLoaded();
     } else if (resolvedPanel === 'chat') {
       renderChatPanel();
+    } else if (resolvedPanel === 'pinyin') {
+      PlatformUI?.renderPinyinPanel?.();
     } else if (
       resolvedPanel === 'dashboard' ||
       resolvedPanel === 'learn' ||

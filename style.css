@@ -4444,3 +4444,205 @@ body.role-admin #btn-user-auth {
     flex: 1 1 auto;
   }
 }
+
+
+/* === Phase 1 Batch 2: Level 0 Pinyin & Tones UI === */
+.unit-zero-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.95rem 1.1rem;
+  border: 1px solid rgba(13, 148, 136, 0.3);
+  background: var(--teal-soft);
+}
+
+.unit-zero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  flex: 1 1 280px;
+}
+
+.pinyin-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0.85rem 0 1rem;
+}
+
+.tone-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.75rem;
+}
+
+.tone-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.95rem 1rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
+}
+
+.tone-card:hover {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+  transform: translateY(-2px);
+}
+
+.tone-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.tone-sample-py {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--red);
+}
+
+.tone-sample-hz {
+  font-family: var(--font-hanzi);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.pinyin-group-card {
+  margin-bottom: 0.9rem;
+  padding: 1rem;
+}
+
+.pinyin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.7rem;
+}
+
+.pinyin-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
+}
+
+.pinyin-tile:hover {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+  transform: translateY(-1px);
+}
+
+.pinyin-tile-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.pinyin-symbol {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--red);
+}
+
+.pinyin-ex {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pinyin-tip {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.sandhi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.sandhi-card {
+  padding: 0.95rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sandhi-formula {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: var(--teal-soft);
+  color: var(--teal-hover);
+  font-weight: 700;
+  font-size: 0.875rem;
+}
+
+.sandhi-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.25rem;
+}
+
+.sandhi-ex-btn {
+  padding: 0.35rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.sandhi-ex-btn:hover {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.pinyin-drill-card {
+  padding: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+@media (max-width: 600px) {
+  .tone-grid,
+  .sandhi-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pinyin-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .pinyin-tile,
+  .tone-card,
+  .sandhi-card,
+  .pinyin-group-card,
+  .pinyin-drill-card,
+  .unit-zero-banner {
+    padding: 0.75rem;
+  }
+}

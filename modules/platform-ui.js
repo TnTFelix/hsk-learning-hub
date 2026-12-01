@@ -32,6 +32,9 @@
   let wlReorderSelection = [];
   let adminConsoleTab = 'reviews';
   let cachedD1Analytics = null;
+  let pinyinSection = 'tones';
+  let pinyinDrillAnswers = {};
+  let pinyinSpeed = 1.0;
 
   const $ = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 
@@ -443,6 +446,28 @@
       })
       .join('');
 
+    const pinyinDone = Boolean(state.completedLessons?.['pinyin-foundation']);
+    const unitZeroHtml =
+      lvl === 1
+        ? `
+      <div class="unit-zero-banner card">
+        <div class="unit-zero-copy">
+          <div>
+            <span class="pill-badge">Cấp 0 · Khuyên học trước Unit 1</span>
+            <span class="pill-badge ${pinyinDone ? 'srs-mastered' : ''}">${
+              pinyinDone ? '✅ Đã hoàn thành Pinyin' : '🔤 Nền tảng bắt buộc'
+            }</span>
+          </div>
+          <h3 class="unit-title">Unit 0: Pinyin, 21 Thanh mẫu, 36 Vận mẫu &amp; 4 Thanh điệu</h3>
+          <p class="muted-meta">Làm chủ phát âm chuẩn, quy tắc biến điệu và 12 bài nghe phân biệt âm trước khi học từ vựng.</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-open-pinyin-lab="1">
+          🔤 Mở phòng luyện Pinyin
+        </button>
+      </div>
+    `
+        : '';
+
     rootEl.innerHTML = `
       <div class="path-header card">
         <div>
@@ -458,6 +483,7 @@
           </div>
         </div>
       </div>
+      ${unitZeroHtml}
       <div class="units-grid">${unitsHtml}</div>
     `;
   }
@@ -589,6 +615,217 @@
             : ''
         }
       </div>
+    `;
+  }
+
+  // --------------------------------------------------------------------------
+  // 3B. Level 0 Pinyin & 4 Tones Lab (Phase 1 P1-1)
+  // --------------------------------------------------------------------------
+  function renderPinyinPanel() {
+    const rootEl = $('pinyin-lab-root');
+    if (!rootEl || !bridge) return;
+    const pyData = root.HSK_PINYIN_DATA;
+    if (!pyData) {
+      rootEl.innerHTML = '<div class="card"><p>Chưa tải được dữ liệu Pinyin.</p></div>';
+      return;
+    }
+
+    const state = bridge.getState();
+    const drills = Array.isArray(pyData.drills) ? pyData.drills : [];
+    const answeredCount = drills.filter((d) => typeof pinyinDrillAnswers[d.id] === 'number').length;
+    const correctCount = drills.filter((d) => pinyinDrillAnswers[d.id] === d.answerIndex).length;
+    const pinyinDone = Boolean(state.completedLessons?.['pinyin-foundation']);
+
+    const tabs = [
+      { id: 'tones', label: '🎵 4 Thanh điệu & Thanh nhẹ' },
+      { id: 'initials', label: '🔤 21 Thanh mẫu' },
+      { id: 'finals', label: '🗣️ 36 Vận mẫu' },
+      { id: 'sandhi_drill', label: `🎧 Biến điệu & Luyện nghe (${correctCount}/${drills.length})` },
+    ];
+
+    let bodyHtml = '';
+    if (pinyinSection === 'tones') {
+      bodyHtml = `
+        <div class="tone-grid">
+          ${(pyData.tones || [])
+            .map(
+              (t) => `
+              <button type="button" class="tone-card" data-py-speak="${esc(t.sampleHanzi)}">
+                <div class="tone-card-head">
+                  <span class="pill-badge">${esc(t.name)}</span>
+                  <span class="muted-meta">Cao độ: ${esc(t.contour)}</span>
+                </div>
+                <div style="display:flex;align-items:baseline;gap:0.75rem;">
+                  <span class="tone-sample-py">${esc(t.samplePinyin)}</span>
+                  <span class="tone-sample-hz" lang="zh-CN">${esc(t.sampleHanzi)}</span>
+                  <span class="muted-meta">(${esc(t.meaning)}) · 🔊</span>
+                </div>
+                <p class="pinyin-tip">${esc(t.tip)}</p>
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+    } else if (pinyinSection === 'initials') {
+      bodyHtml = `
+        <div class="hsk30-note">${esc(pyData.semiVowelsNote)}</div>
+        ${(pyData.initialsGroups || [])
+          .map(
+            (grp) => `
+            <div class="card pinyin-group-card">
+              <h3 class="section-heading">${esc(grp.title)}</h3>
+              <div class="pinyin-grid">
+                ${(grp.items || [])
+                  .map(
+                    (it) => `
+                    <button type="button" class="pinyin-tile" data-py-speak="${esc(it.exampleHanzi)}">
+                      <div class="pinyin-tile-top">
+                        <span class="pinyin-symbol">${esc(it.symbol)}</span>
+                        <span class="pinyin-ex">${esc(it.examplePinyin)} · ${esc(it.exampleHanzi)} 🔊</span>
+                      </div>
+                      <span class="muted-meta">Nghĩa: ${esc(it.exampleMeaning)}</span>
+                      <span class="pinyin-tip">${esc(it.viTip)}</span>
+                    </button>
+                  `
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `
+          )
+          .join('')}
+      `;
+    } else if (pinyinSection === 'finals') {
+      bodyHtml = (pyData.finalsGroups || [])
+        .map(
+          (grp) => `
+          <div class="card pinyin-group-card">
+            <h3 class="section-heading">${esc(grp.title)}</h3>
+            <div class="pinyin-grid">
+              ${(grp.items || [])
+                .map(
+                  (it) => `
+                  <button type="button" class="pinyin-tile" data-py-speak="${esc(it.exampleHanzi)}">
+                    <div class="pinyin-tile-top">
+                      <span class="pinyin-symbol">${esc(it.symbol)}</span>
+                      <span class="pinyin-ex">${esc(it.examplePinyin)} · ${esc(it.exampleHanzi)} 🔊</span>
+                    </div>
+                    <span class="muted-meta">Nghĩa: ${esc(it.exampleMeaning)}</span>
+                    <span class="pinyin-tip">${esc(it.viTip)}</span>
+                  </button>
+                `
+                )
+                .join('')}
+            </div>
+          </div>
+        `
+        )
+        .join('');
+    } else {
+      const rulesHtml = (pyData.sandhiRules || [])
+        .map(
+          (r) => `
+          <article class="card sandhi-card">
+            <h3 class="section-heading">${esc(r.title)}</h3>
+            <span class="sandhi-formula">${esc(r.formula)}</span>
+            <p class="pinyin-tip">${esc(r.explanation)}</p>
+            <div class="sandhi-examples">
+              ${(r.examples || [])
+                .map(
+                  (ex) => `
+                  <button type="button" class="sandhi-ex-btn" data-py-speak="${esc(ex.hanzi)}">
+                    <span lang="zh-CN">${esc(ex.hanzi)}</span> (${esc(ex.writtenPinyin)} → <strong>${esc(ex.spokenPinyin)}</strong>) · ${esc(ex.meaning)} 🔊
+                  </button>
+                `
+                )
+                .join('')}
+            </div>
+          </article>
+        `
+        )
+        .join('');
+
+      const drillsHtml = drills
+        .map((d, idx) => {
+          const picked = pinyinDrillAnswers[d.id];
+          const hasPicked = typeof picked === 'number';
+          const isRight = hasPicked && picked === d.answerIndex;
+          return `
+            <article class="card pinyin-drill-card">
+              <div class="question-head">
+                <span class="pill-badge">Câu ${idx + 1}/${drills.length} · ${esc(d.category)}</span>
+                <button type="button" class="btn btn-outline btn-xs" data-py-speak="${esc(d.audioHanzi)}">
+                  🔊 Nghe phát âm
+                </button>
+              </div>
+              <p class="question-prompt">${esc(d.prompt)}</p>
+              <div class="options-list">
+                ${(d.options || [])
+                  .map((opt, oIdx) => {
+                    let cls = 'option-pill';
+                    if (hasPicked) {
+                      if (oIdx === d.answerIndex) cls += ' correct';
+                      else if (oIdx === picked) cls += ' wrong';
+                    }
+                    return `<button type="button" class="${cls}" data-py-drill="${esc(d.id)}" data-py-opt="${oIdx}">${String.fromCharCode(65 + oIdx)}. ${esc(opt)}</button>`;
+                  })
+                  .join('')}
+              </div>
+              ${
+                hasPicked
+                  ? `<p class="${isRight ? 'gm-right' : 'gm-wrong'}" style="margin-top:0.55rem;">${
+                      isRight ? '✅ Chính xác!' : '❌ Chưa đúng.'
+                    } ${esc(d.explanation)}</p>`
+                  : ''
+              }
+            </article>
+          `;
+        })
+        .join('');
+
+      bodyHtml = `
+        <div class="sandhi-grid">${rulesHtml}</div>
+        <div class="card" style="padding:1rem; margin-bottom:0.85rem; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.6rem;">
+          <div>
+            <strong>🎧 Bài luyện nghe phân biệt âm &amp; thanh điệu (${answeredCount}/${drills.length} câu đã làm · Đúng ${correctCount})</strong>
+            <p class="muted-meta" style="margin:0.2rem 0 0;">Đạt từ 8/12 câu trở lên sẽ hoàn thành chứng nhận nền tảng Cấp 0 trên Lộ trình.</p>
+          </div>
+          <button type="button" id="btn-py-reset-drill" class="btn btn-outline btn-sm">🔁 Làm lại 12 câu</button>
+        </div>
+        ${drillsHtml}
+      `;
+    }
+
+    rootEl.innerHTML = `
+      <div class="card" style="padding:1rem 1.1rem; margin-bottom:1rem;">
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.65rem;">
+          <div>
+            <div style="display:flex; flex-wrap:wrap; gap:0.45rem; align-items:center; margin-bottom:0.35rem;">
+              <span class="pill-badge">Cấp 0 · Nền tảng cho người mới</span>
+              <span class="pill-badge ${pinyinDone ? 'srs-mastered' : ''}">${
+                pinyinDone ? '✅ Đã hoàn thành Pinyin Cấp 0' : '🎯 Bấm vào từng thẻ để nghe'
+              }</span>
+            </div>
+            <h2 class="section-heading" style="margin:0;">Pinyin, 4 Thanh điệu &amp; Quy tắc Biến điệu (HSK 3.0)</h2>
+            <p class="muted-meta" style="margin:0.25rem 0 0;">Nguồn: ${esc(pyData.source || 'HSK 3.0 (GF0025-2021)')}</p>
+          </div>
+          <div style="display:flex; gap:0.4rem; align-items:center;">
+            <span class="muted-meta">Tốc độ:</span>
+            <button type="button" class="btn ${pinyinSpeed === 1.0 ? 'btn-primary' : 'btn-outline'} btn-xs" data-py-speed="1">1.0x</button>
+            <button type="button" class="btn ${pinyinSpeed === 0.75 ? 'btn-primary' : 'btn-outline'} btn-xs" data-py-speed="0.75">0.75x</button>
+          </div>
+        </div>
+        <div class="pinyin-subtabs" role="tablist" aria-label="Phần học Pinyin">
+          ${tabs
+            .map(
+              (tb) =>
+                `<button type="button" class="btn ${pinyinSection === tb.id ? 'btn-primary' : 'btn-outline'} btn-sm" data-py-sec="${esc(tb.id)}">${esc(tb.label)}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+      ${bodyHtml}
     `;
   }
 
@@ -1517,8 +1754,60 @@
 
     // Learning Path delegation
     $('learning-path-root')?.addEventListener('click', (e) => {
+      if (e.target.closest('[data-open-pinyin-lab]')) {
+        bridge.switchTab('pinyin');
+        return;
+      }
       const btn = e.target.closest('[data-open-unit]');
       if (btn) openUnitModal(btn.dataset.openUnit);
+    });
+
+    // Pinyin Lab delegation
+    $('pinyin-lab-root')?.addEventListener('click', (e) => {
+      const secBtn = e.target.closest('[data-py-sec]');
+      if (secBtn) {
+        pinyinSection = secBtn.dataset.pySec || 'tones';
+        renderPinyinPanel();
+        return;
+      }
+      const speedBtn = e.target.closest('[data-py-speed]');
+      if (speedBtn) {
+        pinyinSpeed = Number(speedBtn.dataset.pySpeed) || 1.0;
+        renderPinyinPanel();
+        return;
+      }
+      const speakBtn = e.target.closest('[data-py-speak]');
+      if (speakBtn) {
+        bridge.speakChinese(speakBtn.dataset.pySpeak, pinyinSpeed);
+        return;
+      }
+      if (e.target.closest('#btn-py-reset-drill')) {
+        pinyinDrillAnswers = {};
+        renderPinyinPanel();
+        return;
+      }
+      const drillBtn = e.target.closest('[data-py-drill]');
+      if (drillBtn) {
+        const dId = drillBtn.dataset.pyDrill;
+        const oIdx = Number(drillBtn.dataset.pyOpt);
+        pinyinDrillAnswers[dId] = oIdx;
+        const drills = root.HSK_PINYIN_DATA?.drills || [];
+        const answeredCount = drills.filter((d) => typeof pinyinDrillAnswers[d.id] === 'number').length;
+        const correctCount = drills.filter((d) => pinyinDrillAnswers[d.id] === d.answerIndex).length;
+        if (answeredCount === drills.length && drills.length > 0 && correctCount >= 8) {
+          const state = bridge.getState();
+          state.completedLessons['pinyin-foundation'] = {
+            completedAt: Date.now(),
+            score: correctCount,
+            total: drills.length,
+          };
+          bridge.recordStudyMetric({ quizzes: 1, minutes: 5 });
+          bridge.saveState();
+          bridge.showToast(`🎉 Hoàn thành Pinyin Cấp 0 (${correctCount}/${drills.length})!`, 'success');
+          renderLearningPathPanel();
+        }
+        renderPinyinPanel();
+      }
     });
 
     // Unit Modal delegation
@@ -2089,6 +2378,7 @@
     if (!bridge) return;
     renderDashboardActionPanel();
     renderLearningPathPanel();
+    renderPinyinPanel();
     renderListeningLabPanel();
     renderWritingLabPanel();
     renderAnalyticsPanel();
@@ -2100,6 +2390,7 @@
     renderAll,
     renderDashboardActionPanel,
     renderLearningPathPanel,
+    renderPinyinPanel,
     renderListeningLabPanel,
     renderWritingLabPanel,
     renderAnalyticsPanel,
