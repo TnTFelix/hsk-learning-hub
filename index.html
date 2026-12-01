@@ -430,6 +430,7 @@
             <option value="all">Tất cả từ vựng</option>
             <option value="hard">Từ khó / Hay quên</option>
             <option value="mastered">Đã thuộc</option>
+            <option value="custom">⭐ Bộ từ cá nhân</option>
           </select>
 
           <label for="fc-facet-select" class="sr-only">Kiểu ôn tập thẻ</label>
@@ -461,6 +462,19 @@
           <span id="fc-counter" class="pill-badge counter-badge">0 / 0</span>
         </div>
       </div>
+
+      <details class="custom-vocab-box card" id="custom-vocab-box">
+        <summary>➕ Thêm từ vào Bộ từ cá nhân</summary>
+        <div class="mock-config-grid">
+          <div class="form-field"><label for="cv-hanzi">Hán tự</label><input id="cv-hanzi" class="form-input" maxlength="12" /></div>
+          <div class="form-field"><label for="cv-pinyin">Pinyin</label><input id="cv-pinyin" class="form-input" maxlength="40" /></div>
+          <div class="form-field"><label for="cv-hanviet">Âm Hán-Việt</label><input id="cv-hanviet" class="form-input" maxlength="40" /></div>
+          <div class="form-field"><label for="cv-meaning">Nghĩa tiếng Việt</label><input id="cv-meaning" class="form-input" maxlength="120" /></div>
+          <div class="form-field"><label for="cv-example">Ví dụ (tùy chọn)</label><input id="cv-example" class="form-input" maxlength="120" /></div>
+          <div class="form-field"><label for="cv-topic">Chủ đề</label><input id="cv-topic" class="form-input" maxlength="40" placeholder="Bộ từ cá nhân" /></div>
+        </div>
+        <button type="button" id="btn-add-custom-vocab" class="btn btn-primary btn-sm">➕ Thêm từ cá nhân</button>
+      </details>
 
       <div class="flashcard-stage">
         <div
@@ -518,6 +532,7 @@
               <div class="fc-radical-box">
                 <span class="fc-section-label">Chiết tự &amp; Mẹo nhớ</span>
                 <p id="fc-back-radical" class="fc-radical-text">—</p>
+                <p id="fc-back-histories" class="muted-meta"></p>
               </div>
             </div>
           </div>
@@ -591,6 +606,9 @@
             <button type="button" id="btn-hw-quiz" class="btn btn-jade btn-sm">
               ✍️ Tự viết kiểm tra
             </button>
+            <button type="button" id="btn-hw-memory-quiz" class="btn btn-jade-soft btn-sm">
+              🧠 Viết theo trí nhớ (ẩn nét mờ)
+            </button>
             <button type="button" id="btn-hw-outline" class="btn btn-outline btn-sm">
               👁️ Ẩn/Hiện nét mờ
             </button>
@@ -602,6 +620,8 @@
           <div id="hw-feedback" class="hw-feedback" role="status">
             Chọn một chữ Hán hoặc bấm "Tự viết kiểm tra" để luyện nét trong ô Điền Tự Cách (田字格).
           </div>
+          <div id="hw-history-badge" class="muted-meta hw-history-badge"></div>
+          <p class="muted-meta">ℹ️ Công cụ mô phỏng thứ tự nét, không phải nhận diện chữ viết tay tự do.</p>
         </div>
       </div>
     </section>
@@ -628,7 +648,10 @@
           <div>
             <h3 class="section-heading">Phòng thi thử chuẩn HSK</h3>
             <p class="muted-meta">
-              Luyện đủ 3 kỹ năng Nghe · Đọc · Viết với đồng hồ đếm ngược, chấm điểm chi tiết và sổ tay lỗi sai.
+              Luyện đủ 3 kỹ năng Nghe · Đọc · Viết với đồng hồ đếm ngược (hoặc không giới hạn thời gian), chấm điểm chi tiết và sổ tay lỗi sai.
+            </p>
+            <p class="muted-meta hsk30-note">
+              📘 Nội dung luyện tập theo khung HSK 3.0 (GF0025-2021). Đây là bài luyện nội bộ, <strong>không thay thế đề thi HSK chính thức</strong>.
             </p>
           </div>
           <button type="button" id="btn-open-mistakes" class="btn btn-outline btn-sm">
@@ -652,6 +675,7 @@
             <select id="mock-duration-select" class="form-select">
               <option value="official">Thời gian chuẩn theo cấp độ</option>
               <option value="quick">Luyện nhanh (15 phút)</option>
+              <option value="untimed">Luyện tập không giới hạn thời gian</option>
             </select>
           </div>
         </div>
@@ -663,6 +687,10 @@
           <button type="button" id="btn-ai-gen-mock" class="btn btn-jade">
             ✨ AI tạo đề mới
           </button>
+        </div>
+        <div class="mock-history-box">
+          <h4 class="section-heading">📈 Lịch sử &amp; So sánh điểm các lần thi</h4>
+          <div id="mock-score-history" class="mock-score-history"></div>
         </div>
       </div>
 
@@ -884,11 +912,11 @@
 
       <div class="modal-body">
         <p class="muted-meta">
-          Ưu tiên dùng <strong>Cloudflare Worker Proxy URL</strong> (ẩn API Key trên máy chủ, ai mở link cũng dùng AI ngay) hoặc nhập <strong>Gemini API Key</strong> cá nhân trực tiếp (chỉ lưu cục bộ trên trình duyệt).
+          🔒 <strong>Gemini API Key</strong> được bảo vệ tuyệt đối trên <strong>Cloudflare Worker Secrets</strong> — trình duyệt không lưu bất kỳ khóa bí mật nào.
         </p>
 
         <div class="form-field">
-          <label for="input-proxy-url">Cloudflare Worker Proxy URL (Khuyên dùng — ẩn API Key)</label>
+          <label for="input-proxy-url">Cloudflare Worker Proxy URL</label>
           <input
             type="url"
             id="input-proxy-url"
@@ -896,22 +924,6 @@
             placeholder="https://hsk-gemini-proxy.<ten-ban>.workers.dev"
             autocomplete="off"
           />
-        </div>
-
-        <div class="form-field">
-          <label for="input-gemini-key">Gemini API Key (Tùy chọn nếu không dùng Proxy)</label>
-          <div class="input-with-btn">
-            <input
-              type="password"
-              id="input-gemini-key"
-              class="form-input"
-              placeholder="AIza..."
-              autocomplete="off"
-            />
-            <button type="button" id="btn-toggle-key-vis" class="btn btn-outline btn-sm">
-              Hiện
-            </button>
-          </div>
         </div>
 
         <div class="form-field">
@@ -934,7 +946,7 @@
       </div>
 
       <div class="modal-footer">
-        <button type="button" id="btn-clear-api" class="btn btn-outline btn-sm">Xóa Key</button>
+        <button type="button" id="btn-clear-api" class="btn btn-outline btn-sm">Đặt lại mặc định</button>
         <div class="modal-footer-right">
           <button type="button" id="btn-test-api" class="btn btn-outline btn-sm">Kiểm tra kết nối</button>
           <button type="button" id="btn-save-api" class="btn btn-primary btn-sm">Lưu cấu hình</button>
@@ -974,6 +986,13 @@
             <button type="button" id="btn-sync-progress-now" class="btn btn-jade btn-sm">
               ☁️ Đồng bộ ngay
             </button>
+            <button type="button" id="btn-user-export-json" class="btn btn-outline btn-sm">
+              📤 Xuất sao lưu của tôi
+            </button>
+            <button type="button" id="btn-user-import-json" class="btn btn-outline btn-sm">
+              📥 Khôi phục sao lưu
+            </button>
+            <input type="file" id="input-user-import-json" accept=".json" hidden />
             <button type="button" id="btn-toggle-change-pass" class="btn btn-outline btn-sm">
               🔑 Đổi mật khẩu
             </button>
@@ -1107,6 +1126,7 @@
       <div class="modal-body">
         <div class="admin-console-tabs" role="tablist">
           <button type="button" class="btn btn-sm btn-primary" data-admin-tab="reviews">📋 Duyệt học liệu AI</button>
+          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="cms">📚 Học liệu CMS (HSK 3.0)</button>
           <button type="button" class="btn btn-sm btn-outline" data-admin-tab="audit">🧾 Nhật ký Admin</button>
           <button type="button" class="btn btn-sm btn-outline" data-admin-tab="aiusage">🤖 Thống kê AI</button>
         </div>

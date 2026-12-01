@@ -116,7 +116,10 @@
       const score = Math.min(10, Math.max(0, Number(data.score) || 0));
       const correctedSentence = String(data.correctedSentence || '').trim();
       const summary = String(data.summary || data.feedback || '').trim();
-      if (!summary && !correctedSentence) {
+      const toStrArr = (v) => (Array.isArray(v) ? v.map((t) => String(t).trim()).filter(Boolean) : []);
+      const definiteErrors = toStrArr(data.definiteErrors);
+      const styleSuggestions = toStrArr(data.styleSuggestions);
+      if (!summary && !correctedSentence && !definiteErrors.length && !styleSuggestions.length) {
         return { valid: false, error: 'Kết quả chấm bài thiếu nhận xét.', cleaned: null };
       }
       return {
@@ -127,7 +130,9 @@
           correctedSentence,
           correctedPinyin: String(data.correctedPinyin || '').trim(),
           summary,
-          tips: Array.isArray(data.tips) ? data.tips.map((t) => String(t)) : [],
+          definiteErrors,
+          styleSuggestions,
+          tips: toStrArr(data.tips),
         },
       };
     }
@@ -154,20 +159,24 @@
 
   function buildWritingGradingPrompt(level, task, userAnswer) {
     const keywords = Array.isArray(task?.keywords) ? task.keywords.join(', ') : '';
-    return `Bạn là giám khảo chấm thi viết HSK ${Number(level) || 1}.
+    return `Bạn là giám khảo chấm thi viết theo chuẩn HSK 3.0 (GF0025-2021), cấp độ HSK ${Number(level) || 1}.
 Đề bài: ${task?.prompt || 'Viết câu tiếng Trung'}
 ${keywords ? `Từ khóa bắt buộc: ${keywords}` : ''}
 Bài viết của học viên: ${String(userAnswer || '').trim()}
 Câu mẫu tham khảo: ${task?.sampleAnswer || ''}
 
-Hãy chấm điểm theo thang 10 và trả về JSON duy nhất:
+Nguyên tắc: TÁCH BẠCH lỗi chắc chắn (sai trật tự từ rõ ràng, thiếu từ khóa bắt buộc, sai ngữ pháp rõ ràng) với gợi ý phong cách (cách nói khác tự nhiên hơn, KHÔNG phải lỗi).
+Chấm điểm thang 10 và trả về JSON duy nhất:
 {
   "score": 8,
-  "correctedSentence": "câu tiếng Trung đã chỉnh sửa tự nhiên nhất",
+  "definiteErrors": ["lỗi chắc chắn 1 (tiếng Việt)", "lỗi chắc chắn 2"],
+  "styleSuggestions": ["gợi ý diễn đạt tự nhiên hơn 1", "gợi ý 2"],
+  "correctedSentence": "câu tiếng Trung đã chỉnh sửa",
   "correctedPinyin": "pinyin của câu đã sửa",
-  "summary": "nhận xét ngắn gọn bằng tiếng Việt về ngữ pháp, dùng từ và từ khóa",
-  "tips": ["gợi ý cải thiện 1", "gợi ý cải thiện 2"]
-}`;
+  "summary": "nhận xét ngắn gọn bằng tiếng Việt",
+  "tips": ["mẹo ghi nhớ 1"]
+}
+Nếu không có lỗi chắc chắn, để definiteErrors là mảng rỗng.`;
   }
 
   function buildStudyCoachPrompt(level, analytics) {

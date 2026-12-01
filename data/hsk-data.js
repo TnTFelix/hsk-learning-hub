@@ -2,7 +2,7 @@ const HSK_DEFAULT_DATA = {
   1: {
     level: 1,
     title: "HSK 1",
-    band: "Sơ cấp (HSK 3.0)",
+    band: "Sơ cấp – Cấp 1 (HSK 3.0)",
     examMinutes: 35,
     targetVocab: 500,
     topics: [
@@ -633,7 +633,7 @@ const HSK_DEFAULT_DATA = {
   2: {
     level: 2,
     title: "HSK 2",
-    band: "Sơ cấp (HSK 3.0)",
+    band: "Sơ cấp – Cấp 2 (HSK 3.0)",
     examMinutes: 50,
     targetVocab: 1272,
     topics: [
@@ -1261,7 +1261,7 @@ const HSK_DEFAULT_DATA = {
   3: {
     level: 3,
     title: "HSK 3",
-    band: "Trung cấp (HSK 3.0)",
+    band: "Sơ cấp – Cấp 3 (HSK 3.0)",
     examMinutes: 85,
     targetVocab: 2245,
     topics: [
@@ -1884,7 +1884,7 @@ const HSK_DEFAULT_DATA = {
   4: {
     level: 4,
     title: "HSK 4",
-    band: "Trung cấp (HSK 3.0)",
+    band: "Trung cấp – Cấp 4 (HSK 3.0)",
     examMinutes: 100,
     targetVocab: 3245,
     topics: [
@@ -2269,7 +2269,7 @@ const HSK_DEFAULT_DATA = {
   5: {
     level: 5,
     title: "HSK 5",
-    band: "Cao cấp (HSK 3.0)",
+    band: "Trung cấp – Cấp 5 (HSK 3.0)",
     examMinutes: 120,
     targetVocab: 4316,
     topics: [
@@ -2655,7 +2655,7 @@ const HSK_DEFAULT_DATA = {
   6: {
     level: 6,
     title: "HSK 6",
-    band: "Cao cấp (HSK 3.0)",
+    band: "Trung cấp – Cấp 6 (HSK 3.0)",
     examMinutes: 135,
     targetVocab: 5456,
     topics: [
@@ -3709,11 +3709,117 @@ function makeStableExtraVocabId(lvl, hanzi) {
   });
 })();
 
+const HSK30_STANDARDS = {
+  1: { level: 1, stage: 'Sơ cấp (初等 · GF0025-2021)', targetVocab: 500, targetHanzi: 300, targetGrammar: 48 },
+  2: { level: 2, stage: 'Sơ cấp (初等 · GF0025-2021)', targetVocab: 1272, targetHanzi: 600, targetGrammar: 102 },
+  3: { level: 3, stage: 'Sơ cấp (初等 · GF0025-2021)', targetVocab: 2245, targetHanzi: 900, targetGrammar: 210 },
+  4: { level: 4, stage: 'Trung cấp (中等 · GF0025-2021)', targetVocab: 3245, targetHanzi: 1200, targetGrammar: 286 },
+  5: { level: 5, stage: 'Trung cấp (中等 · GF0025-2021)', targetVocab: 4316, targetHanzi: 1500, targetGrammar: 357 },
+  6: { level: 6, stage: 'Trung cấp (中等 · GF0025-2021)', targetVocab: 5456, targetHanzi: 1800, targetGrammar: 424 },
+};
+
+(() => {
+  const GRAMMAR_EXTRAS = {
+    'hsk1-g01': {
+      commonMistake: { wrong: '我是很高兴。', right: '我很高兴。', reason: 'Không dùng 是 để nối Chủ ngữ với Tính từ; chỉ nối danh từ/cụm danh từ.' },
+      drill: { prompt: 'Chọn câu đúng để giới thiệu nghề nghiệp:', options: ['他老师是。', '他是老师。', '他很老师。', '是老师他。'], answerIndex: 1, explanation: 'Cấu trúc đúng: Chủ ngữ + 是 + Danh từ (他是老师).' }
+    },
+    'hsk1-g02': {
+      commonMistake: { wrong: '今天是热。', right: '今天很热。', reason: 'Tính từ làm vị ngữ không đi với 是, thường cần phó từ 很 đệm phía trước.' },
+      drill: { prompt: 'Chọn câu diễn đạt "Tiếng Trung rất thú vị":', options: ['汉语是有意思。', '汉语很有意思。', '汉语在有意思。', '有意思汉语很。'], answerIndex: 1, explanation: 'Vị ngữ tính từ dùng Chủ ngữ + 很 + Tính từ.' }
+    },
+    'hsk1-g03': {
+      commonMistake: { wrong: '你是哪国人吗？', right: '你是哪国人？', reason: 'Câu đã có đại từ nghi vấn (哪, 什么, 谁) thì KHÔNG thêm 吗 ở cuối.' },
+      drill: { prompt: 'Chuyển "他喜欢喝茶。" thành câu hỏi Có/Không:', options: ['他喜欢喝茶吗？', '他喜欢喝茶呢？', '他什么喜欢喝茶？', '吗他喜欢喝茶？'], answerIndex: 0, explanation: 'Thêm 吗 cuối câu trần thuật để tạo câu hỏi Có/Không.' }
+    },
+    'hsk1-g04': {
+      commonMistake: { wrong: '书的我', right: '我的书', reason: 'Trong tiếng Trung, thành phần sở hữu/định ngữ luôn đứng TRƯỚC 的 + Danh từ.' },
+      drill: { prompt: 'Dịch "điện thoại của mẹ":', options: ['手机的妈妈', '妈妈手机的', '妈妈的手机', '的妈妈手机'], answerIndex: 2, explanation: 'Định ngữ (妈妈) + 的 + Trung tâm ngữ (手机).' }
+    },
+    'hsk1-g05': {
+      commonMistake: { wrong: '我学习在图书馆。', right: '我在图书馆学习。', reason: 'Trạng ngữ chỉ địa điểm 在 + Nơi chốn đứng TRƯỚC động từ chính.' },
+      drill: { prompt: 'Chọn trật tự câu đúng cho "Tôi ăn cơm ở nhà":', options: ['我吃饭在家。', '我在家吃饭。', '在家里吃饭我。', '我吃在家的饭。'], answerIndex: 1, explanation: 'Chủ ngữ + 在 + Địa điểm + Động từ.' }
+    },
+    'hsk2-g01': {
+      commonMistake: { wrong: '今天比昨天很冷。', right: '今天比昨天冷得多 / 冷一点儿。', reason: 'Sau câu so sánh 比 KHÔNG dùng phó từ chỉ mức độ 很.' },
+      drill: { prompt: 'Câu nào đúng chuẩn HSK 3.0?', options: ['哥哥比我很高。', '哥哥比我高一点儿。', '哥哥高比我。', '比我哥哥高。'], answerIndex: 1, explanation: 'Dùng 一点儿 hoặc 得多 sau tính từ thay cho 很.' }
+    },
+    'hsk2-g02': {
+      commonMistake: { wrong: '昨天我喝一杯咖啡了。', right: '昨天我喝了一杯咖啡。', reason: 'Khi có số lượng từ (一杯) làm tân ngữ, 了 đặt ngay sau động từ.' },
+      drill: { prompt: 'Chọn câu đúng cho "Hôm qua tôi đã mua hai quyển sách":', options: ['昨天我买两本书。', '昨天我买了两本书。', '昨天我了两本书买。', '昨天买了我两本书。'], answerIndex: 1, explanation: 'Động từ + 了 + Số lượng + Tân ngữ.' }
+    },
+    'hsk3-g01': {
+      commonMistake: { wrong: '我把书看。', right: '我把书看完了。', reason: 'Động từ trong câu chữ 把 không đứng một mình, bắt buộc kèm 了 hoặc bổ ngữ.' },
+      drill: { prompt: 'Điền thành phần phù hợp: 请把空调开（  ）。', options: ['着', '了 / 一下', '很', '吗'], answerIndex: 1, explanation: 'Sau động từ trong câu chữ 把 cần có 了 hoặc bổ ngữ/động lượng từ (一下).' }
+    },
+    'hsk3-g02': {
+      commonMistake: { wrong: '我的手机偷了。', right: '我的手机被偷了。', reason: 'Danh từ làm chủ ngữ chịu tác động bị động cần có 被 (hoặc 让/叫).' },
+      drill: { prompt: 'Chọn câu bị động đúng:', options: ['蛋糕被弟弟吃完了。', '弟弟被蛋糕吃完了。', '蛋糕把弟弟吃完了。', '蛋糕被吃。'], answerIndex: 0, explanation: 'Đối tượng chịu tác động (蛋糕) + 被 + Tác nhân (弟弟) + Động từ + Thành phần bổ sung.' }
+    },
+    'hsk4-g01': {
+      commonMistake: { wrong: '不仅他会说汉语，而且会写汉字。', right: '他不仅会说汉语，而且会写汉字。', reason: 'Cùng 1 chủ ngữ thì Chủ ngữ đứng TRƯỚC 不仅.' },
+      drill: { prompt: 'Chọn câu đúng khi cùng một chủ ngữ:', options: ['不仅她聪明，而且她很努力。', '她不仅聪明，而且很努力。', '她聪明不仅，而且很努力。', '不仅聪明她，而且努力。'], answerIndex: 1, explanation: 'Cùng chủ ngữ: Chủ ngữ + 不仅..., 而且...' }
+    },
+    'hsk5-g01': {
+      commonMistake: { wrong: '他平时很努力，居然考得很好。', right: '他平时很少复习，居然考得很好。', reason: '居然/竟然 dùng cho kết quả TRÁI VỚI dự đoán thông thường.' },
+      drill: { prompt: 'Tình huống nào dùng 居然 hợp lý nhất?', options: ['Trời nhiều mây nên mưa.', 'Chưa từng học tiếng Trung mà lại nghe hiểu bài giảng.', 'Ăn no rồi nên đi ngủ.', 'Chăm chỉ nên đỗ HSK 5.'], answerIndex: 1, explanation: '居然 nhấn mạnh sự ngạc nhiên ngược kỳ vọng.' }
+    },
+    'hsk6-g02': {
+      commonMistake: { wrong: '这个方案固然很好，因此我们立刻采用。', right: '这个方案固然很好，但成本太高。', reason: 'Vế sau 固然 luôn là chuyển ý (但 / 然而 / 不过), không dùng 因此.' },
+      drill: { prompt: 'Cặp từ nối tương ứng chuẩn của 固然 là:', options: ['因此 / 所以', '但 / 然而', '而且 / 并且', '否则 / 要不然'], answerIndex: 1, explanation: '固然...但/然而... (Dĩ nhiên... nhưng...).' }
+    }
+  };
+
+  [1, 2, 3, 4, 5, 6].forEach((lvl) => {
+    const bucket = HSK_DEFAULT_DATA[lvl];
+    const std = HSK30_STANDARDS[lvl];
+    if (!bucket || !std) return;
+    bucket.standardRef = 'HSK 3.0 (GF0025-2021)';
+    bucket.targetVocab = std.targetVocab;
+    bucket.targetHanzi = std.targetHanzi;
+    bucket.targetGrammar = std.targetGrammar;
+
+    (bucket.grammar || []).forEach((g) => {
+      const firstEx = Array.isArray(g.examples) && g.examples[0] ? g.examples[0] : null;
+      if (!g.example && firstEx) g.example = firstEx.hanzi;
+      if (!g.structureDiagram) {
+        g.structureDiagram = String(g.pattern || g.title || '')
+          .split('+')
+          .map((p) => p.trim())
+          .filter(Boolean);
+      }
+      const override = GRAMMAR_EXTRAS[g.id];
+      if (override) {
+        g.commonMistake = override.commonMistake;
+        g.drill = override.drill;
+      } else {
+        g.commonMistake = g.commonMistake || {
+          wrong: `Nhầm vị trí từ nối/thành phần trong "${g.title}"`,
+          right: firstEx ? firstEx.hanzi : g.pattern,
+          reason: g.explanation || 'Cần giữ đúng trật tự thành phần theo mẫu câu chuẩn HSK 3.0.',
+        };
+        g.drill = g.drill || {
+          prompt: `Mẫu câu nào dùng đúng cấu trúc "${g.title}"?`,
+          options: [
+            firstEx ? firstEx.hanzi : g.pattern,
+            'Đảo ngược vị trí chủ ngữ và thành phần bổ ngữ',
+            'Lược bỏ từ nối bắt buộc trong câu ghép',
+            'Dùng sai phó từ phủ định với tính từ',
+          ],
+          answerIndex: 0,
+          explanation: `${g.pattern}. Ví dụ đúng: ${firstEx ? firstEx.hanzi : ''}`,
+        };
+      }
+    });
+  });
+})();
+
 if (typeof globalThis !== 'undefined') {
   globalThis.HSK_DEFAULT_DATA = HSK_DEFAULT_DATA;
   globalThis.HSK_EXTRA_VOCAB = HSK_EXTRA_VOCAB;
   globalThis.HSK_LEGACY_VOCAB_ID_MAP = HSK_LEGACY_VOCAB_ID_MAP;
   globalThis.makeStableExtraVocabId = makeStableExtraVocabId;
+  globalThis.HSK30_STANDARDS = HSK30_STANDARDS;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -3722,5 +3828,6 @@ if (typeof module !== 'undefined' && module.exports) {
     HSK_EXTRA_VOCAB,
     HSK_LEGACY_VOCAB_ID_MAP,
     makeStableExtraVocabId,
+    HSK30_STANDARDS,
   };
 }

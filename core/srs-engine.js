@@ -55,6 +55,8 @@
       streak: { count: 0, lastStudyDate: null },
       profile: getDefaultProfile(),
       placementHistory: [],
+      writingHistory: {},
+      readingHistory: {},
       completedLessons: {},
       studyLog: {},
       notifications: { readIds: {}, dismissedIds: {} },
@@ -179,6 +181,14 @@
       placementHistory: Array.isArray(parsed.placementHistory)
         ? parsed.placementHistory.slice(0, 20)
         : [],
+      writingHistory:
+        parsed.writingHistory && typeof parsed.writingHistory === 'object' && !Array.isArray(parsed.writingHistory)
+          ? parsed.writingHistory
+          : {},
+      readingHistory:
+        parsed.readingHistory && typeof parsed.readingHistory === 'object' && !Array.isArray(parsed.readingHistory)
+          ? parsed.readingHistory
+          : {},
       completedLessons:
         parsed.completedLessons && typeof parsed.completedLessons === 'object' && !Array.isArray(parsed.completedLessons)
           ? parsed.completedLessons
@@ -299,6 +309,29 @@
     out.placementHistory = Array.from(plMap.values())
       .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
       .slice(0, 20);
+
+    // Writing & reading history: giữ bản có lastPracticed/completedAt mới hơn, cộng dồn count lớn nhất
+    const mergeHist = (a, b, tsKey) => {
+      const outH = {};
+      [a || {}, b || {}].forEach((src) => {
+        Object.entries(src).forEach(([k, v]) => {
+          if (!v || typeof v !== 'object') return;
+          const prev = outH[k];
+          if (!prev) {
+            outH[k] = { ...v };
+          } else {
+            const newer = (Number(v[tsKey]) || 0) >= (Number(prev[tsKey]) || 0) ? v : prev;
+            outH[k] = {
+              ...newer,
+              count: Math.max(Number(prev.count) || 0, Number(v.count) || 0),
+            };
+          }
+        });
+      });
+      return outH;
+    };
+    out.writingHistory = mergeHist(local.writingHistory, remote.writingHistory, 'lastPracticed');
+    out.readingHistory = mergeHist(local.readingHistory, remote.readingHistory, 'completedAt');
 
     // Completed lessons (union keeping latest completedAt)
     [local.completedLessons, remote.completedLessons].forEach((src) => {
@@ -725,6 +758,23 @@
 
     const dailyPlan = computeDailyPlan(st, curLevelData, nowMs);
 
+    // KPI chuyên sâu (§4.12)
+    const srsRecs = Object.values(st.srs || {}).filter((r) => r && typeof r === 'object');
+    const totalReviewed = srsRecs.reduce((a, r) => a + (Number(r.reviewsCount) || 1), 0);
+    const totalLapses = srsRecs.reduce((a, r) => a + (Number(r.lapses) || 0), 0);
+    const retentionRate = totalReviewed
+      ? Math.max(0, Math.round(((totalReviewed - totalLapses) / totalReviewed) * 100))
+      : null;
+    const dueNow = srsRecs.filter((r) => (Number(r.nextReview) || 0) <= nowMs).length;
+    const onTimeRate = srsRecs.length
+      ? Math.round(((srsRecs.length - dueNow) / srsRecs.length) * 100)
+      : null;
+    const totalStudyMinutes = Math.round(
+      Object.values(st.studyLog || {}).reduce((a, e) => a + (Number(e.minutes) || 0), 0)
+    );
+    const writtenCharsCount = Object.keys(st.writingHistory || {}).length;
+    const repeatedMistakesCount = (st.mistakes || []).filter((m) => (Number(m.wrongCount) || 1) >= 2).length;
+
     return {
       activeLevel: activeLvl,
       streakCount: Number(st.streak?.count) || 0,
@@ -740,6 +790,11 @@
       daysSeries: dailyPlan.daysSeries,
       activeDays7d: dailyPlan.activeDays7d,
       weeklyGoalDays: dailyPlan.weeklyGoalDays,
+      retentionRate,
+      onTimeRate,
+      totalStudyMinutes,
+      writtenCharsCount,
+      repeatedMistakesCount,
     };
   }
 

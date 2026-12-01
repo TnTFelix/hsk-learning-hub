@@ -26,8 +26,12 @@
   let listeningSpeed = 1.0;
   let listeningShowTranscript = false;
   let listeningMode = 'mcq';
+  let listeningReorderSelection = [];
   let writingLabIndex = 0;
+  let writingLabMode = 'sentence';
+  let wlReorderSelection = [];
   let adminConsoleTab = 'reviews';
+  let cachedD1Analytics = null;
 
   const $ = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 
@@ -257,6 +261,25 @@
       </div>
     `;
 
+    const historyArr = Array.isArray(state.placementHistory) ? state.placementHistory : [];
+    const historyHtml = historyArr.length
+      ? `<div class="placement-history-box">
+          <h4>Lịch sử các lần đánh giá trước (${historyArr.length})</h4>
+          <div class="placement-history-list">
+            ${historyArr
+              .slice(0, 5)
+              .map(
+                (h) => `<div class="placement-hist-row">
+                  <span>HSK <strong>${Number(h.recommendedLevel) || 1}</strong> · ${Number(h.score) || 0}/${Number(h.total) || 12} câu đúng</span>
+                  <span class="muted-meta">${h.createdAt ? new Date(h.createdAt).toLocaleString('vi-VN') : '—'}</span>
+                </div>`
+              )
+              .join('')}
+          </div>
+        </div>`
+      : '';
+    const disclaimerHtml = `<p class="muted-meta hsk30-note">ℹ️ Kết quả đánh giá nội bộ theo khung <strong>HSK 3.0 (GF0025-2021)</strong>, không thay thế chứng chỉ HSK chính thức.</p>`;
+
     if (placementResult) {
       const skillNames = {
         listening: 'Nghe',
@@ -266,6 +289,7 @@
       };
       body.innerHTML = `
         ${onboardingHtml}
+        ${disclaimerHtml}
         <div class="placement-result-card">
           <div class="placement-score-badge">Kết quả: ${placementResult.score} / ${placementResult.total} câu đúng</div>
           <h3>Đề xuất trình độ phù hợp: <span class="stat-highlight">HSK ${placementResult.recommendedLevel}</span></h3>
@@ -287,6 +311,7 @@
             </button>
           </div>
         </div>
+        ${historyHtml}
       `;
       return;
     }
@@ -319,6 +344,7 @@
 
     body.innerHTML = `
       ${onboardingHtml}
+      ${disclaimerHtml}
       <div class="placement-quiz-section">
         <h4>2. Bài kiểm tra đầu vào (12 câu từ HSK 1 đến HSK 6)</h4>
         <div class="placement-questions-list">${qHtml}</div>
@@ -328,6 +354,7 @@
           </button>
         </div>
       </div>
+      ${historyHtml}
     `;
   }
 
@@ -613,6 +640,60 @@
     return items;
   }
 
+  function buildListeningCloze(item, items) {
+    const clean = String(item.hanzi || '').replace(/[。！？.!?]+$/g, '').trim();
+    const chars = Array.from(clean);
+    const segLen = chars.length >= 4 ? 2 : 1;
+    const start = Math.max(0, Math.floor((chars.length - segLen) / 2));
+    const missing = chars.slice(start, start + segLen).join('') || clean;
+    const masked = chars.slice(0, start).join('') + '（  ）' + chars.slice(start + segLen).join('');
+
+    const distractors = [];
+    for (let i = 0; i < items.length && distractors.length < 3; i += 1) {
+      const alt = Array.from(String(items[i].hanzi || '').replace(/[。！？，、\s]/g, ''));
+      if (alt.length >= segLen) {
+        const cand = alt.slice(0, segLen).join('');
+        if (cand && cand !== missing && !distractors.includes(cand)) distractors.push(cand);
+      }
+    }
+    while (distractors.length < 3) {
+      distractors.push(['的是', '了在', '好吗'][distractors.length] || '吗');
+    }
+    const answerIndex = chars.length % 4;
+    const options = [...distractors];
+    options.splice(answerIndex, 0, missing);
+    return { masked, missing, options: options.slice(0, 4), answerIndex };
+  }
+
+  function buildListeningReorder(item) {
+    const clean = String(item.hanzi || '').replace(/[。！？.!?]+$/g, '').trim();
+    const rawParts = clean.split(/[，、,\s]+/).filter(Boolean);
+    let tokens = [];
+    if (rawParts.length >= 3) {
+      tokens = rawParts;
+    } else {
+      const chars = Array.from(clean.replace(/\s+/g, ''));
+      if (chars.length <= 5) {
+        tokens = chars;
+      } else {
+        for (let i = 0; i < chars.length; i += 2) {
+          tokens.push(chars.slice(i, i + 2).join(''));
+        }
+      }
+    }
+    const targetAnswer = tokens.join('');
+    const shuffled = tokens.map((t, idx) => ({ t, idx }));
+    if (shuffled.length > 1) {
+      shuffled.reverse();
+      if (shuffled.length >= 3) {
+        const tmp = shuffled[0];
+        shuffled[0] = shuffled[1];
+        shuffled[1] = tmp;
+      }
+    }
+    return { targetAnswer, shuffled };
+  }
+
   function renderListeningLabPanel() {
     const rootEl = $('listening-lab-root');
     if (!rootEl || !bridge) return;
@@ -625,12 +706,62 @@
 
     listeningIndex = ((listeningIndex % items.length) + items.length) % items.length;
     const item = items[listeningIndex];
+    const cloze = listeningMode === 'cloze' ? buildListeningCloze(item, items) : null;
+    const reorder = listeningMode === 'reorder' ? buildListeningReorder(item) : null;
+
+    let exerciseBodyHtml = '';
+    if (listeningMode === 'dictation') {
+      exerciseBodyHtml = `
+        <div class="mistake-retry-box">
+          <input type="text" id="ls-dictation-input" class="form-input" placeholder="Gõ lại chữ Hán bạn nghe được..." />
+          <button type="button" id="btn-ls-check-dictation" class="btn btn-primary btn-sm">Kiểm tra</button>
+        </div>`;
+    } else if (listeningMode === 'cloze' && cloze) {
+      exerciseBodyHtml = `
+        <div class="listening-cloze-prompt hanzi" lang="zh-CN">${esc(cloze.masked)}</div>
+        <div class="options-list">
+          ${cloze.options
+            .map((opt, oIdx) => `<button type="button" class="option-pill" data-ls-cloze-opt="${oIdx}">${String.fromCharCode(65 + oIdx)}. <span class="hanzi">${esc(opt)}</span></button>`)
+            .join('')}
+        </div>`;
+    } else if (listeningMode === 'reorder' && reorder) {
+      const usedSet = new Set(listeningReorderSelection);
+      const trayTokens = listeningReorderSelection.map((pos, trayPos) => {
+        const tok = reorder.shuffled[pos];
+        return `<button type="button" class="word-chip in-tray" data-ls-tray-pos="${trayPos}">${esc(tok?.t || '')}</button>`;
+      });
+      exerciseBodyHtml = `
+        <div class="word-order-tray" id="ls-reorder-tray">
+          ${trayTokens.length ? trayTokens.join('') : '<span class="tray-placeholder">Nghe câu và bấm từng mảnh ghép bên dưới để xếp lại đúng thứ tự...</span>'}
+        </div>
+        <div class="word-order-bank reorder-bank" id="ls-reorder-bank">
+          ${reorder.shuffled
+            .map((tok, sIdx) => `<button type="button" class="word-chip in-bank ${usedSet.has(sIdx) ? 'is-used' : ''}" data-ls-token-idx="${sIdx}" ${usedSet.has(sIdx) ? 'disabled' : ''}>${esc(tok.t)}</button>`)
+            .join('')}
+        </div>
+        <div class="toolbar-group" style="margin-top:0.65rem;">
+          <button type="button" id="btn-ls-check-reorder" class="btn btn-primary btn-sm">Kiểm tra thứ tự</button>
+          <button type="button" id="btn-ls-reset-reorder" class="btn btn-outline btn-sm">↺ Xếp lại</button>
+        </div>`;
+    } else {
+      exerciseBodyHtml = `
+        <div class="options-list">
+          ${item.options
+            .map(
+              (opt, oIdx) =>
+                `<button type="button" class="option-pill" data-ls-opt="${oIdx}">${String.fromCharCode(65 + oIdx)}. ${esc(opt)}</button>`
+            )
+            .join('')}
+        </div>`;
+    }
 
     rootEl.innerHTML = `
       <div class="panel-toolbar card">
         <div class="toolbar-group">
           <select id="ls-mode-select" class="form-select">
             <option value="mcq" ${listeningMode === 'mcq' ? 'selected' : ''}>Nghe &amp; Chọn đáp án</option>
+            <option value="cloze" ${listeningMode === 'cloze' ? 'selected' : ''}>Nghe điền từ còn thiếu</option>
+            <option value="reorder" ${listeningMode === 'reorder' ? 'selected' : ''}>Nghe &amp; Sắp xếp câu</option>
             <option value="dictation" ${listeningMode === 'dictation' ? 'selected' : ''}>Nghe &amp; Chép chính tả</option>
           </select>
           <button type="button" id="btn-ls-speed" class="btn btn-outline btn-sm">
@@ -660,24 +791,8 @@
           ${item.pinyin ? `<div class="muted-meta pinyin-toggleable">${esc(item.pinyin)}</div>` : ''}
         </div>
 
-        <p class="question-prompt">${esc(item.prompt)}</p>
-
-        ${
-          listeningMode === 'dictation'
-            ? `<div class="mistake-retry-box">
-                <input type="text" id="ls-dictation-input" class="form-input" placeholder="Gõ lại chữ Hán bạn nghe được..." />
-                <button type="button" id="btn-ls-check-dictation" class="btn btn-primary btn-sm">Kiểm tra</button>
-              </div>`
-            : `<div class="options-list">
-                ${item.options
-                  .map(
-                    (opt, oIdx) =>
-                      `<button type="button" class="option-pill" data-ls-opt="${oIdx}">${String.fromCharCode(65 + oIdx)}. ${esc(opt)}</button>`
-                  )
-                  .join('')}
-              </div>`
-        }
-
+        <p class="question-prompt">${listeningMode === 'cloze' ? 'Nghe và chọn mảnh chữ điền vào chỗ trống:' : listeningMode === 'reorder' ? 'Nghe câu và ghép đúng trật tự từ:' : esc(item.prompt)}</p>
+        ${exerciseBodyHtml}
         <div id="ls-feedback" class="mistake-retry-feedback"></div>
       </div>
     `;
@@ -686,20 +801,90 @@
   // --------------------------------------------------------------------------
   // 5. Writing Lab (P2.1)
   // --------------------------------------------------------------------------
-  function getWritingLabTasks() {
+  function getWritingLabTasks(mode = writingLabMode) {
     if (!bridge) return [];
     const state = bridge.getState();
     const data = bridge.getLevelData(state.activeLevel);
     const tasks = [];
 
+    if (mode === 'reorder') {
+      (data.mockQuestions || [])
+        .filter((q) => q.subType === 'word_order' && Array.isArray(q.words) && q.words.length)
+        .forEach((q) => {
+          tasks.push({
+            id: q.id,
+            mode: 'reorder',
+            prompt: q.prompt || 'Sắp xếp các từ sau thành câu hoàn chỉnh:',
+            words: q.words,
+            correctAnswer: q.correctAnswer || q.words.join(''),
+            sampleAnswer: q.correctAnswer || '',
+            explanation: q.explanation || '',
+            keywords: [],
+          });
+        });
+      (data.grammar || []).forEach((g) => {
+        const ex = g.example || g.examples?.[0]?.hanzi || '';
+        const clean = String(ex).replace(/[。！？.!?]+$/g, '').trim();
+        const chars = Array.from(clean);
+        if (chars.length >= 4) {
+          const words = [];
+          for (let i = 0; i < chars.length; i += 2) words.push(chars.slice(i, i + 2).join(''));
+          tasks.push({
+            id: `wl-ro-${g.id}`,
+            mode: 'reorder',
+            prompt: `Sắp xếp các cụm từ theo mẫu ngữ pháp "${g.title}":`,
+            words: [...words].reverse(),
+            correctAnswer: clean,
+            sampleAnswer: ex,
+            explanation: g.explanation || '',
+            keywords: [],
+          });
+        }
+      });
+      return tasks;
+    }
+
+    if (mode === 'fill_blank') {
+      (data.mockQuestions || [])
+        .filter((q) => q.subType === 'fill_blank' && Array.isArray(q.options))
+        .forEach((q) => {
+          tasks.push({
+            id: q.id,
+            mode: 'fill_blank',
+            prompt: q.prompt,
+            options: q.options,
+            answerIndex: Number(q.answerIndex) || 0,
+            sampleAnswer: q.options[Number(q.answerIndex) || 0] || '',
+            explanation: q.explanation || '',
+            keywords: [],
+          });
+        });
+      (data.grammar || []).forEach((g) => {
+        if (g.drill && Array.isArray(g.drill.options)) {
+          tasks.push({
+            id: `wl-fb-${g.id}`,
+            mode: 'fill_blank',
+            prompt: `[${g.title}] ${g.drill.prompt}`,
+            options: g.drill.options,
+            answerIndex: Number(g.drill.answerIndex) || 0,
+            sampleAnswer: g.drill.options[Number(g.drill.answerIndex) || 0] || '',
+            explanation: g.drill.explanation || g.explanation || '',
+            keywords: [],
+          });
+        }
+      });
+      return tasks;
+    }
+
+    // Default: sentence / paragraph writing
     (data.mockQuestions || [])
-      .filter((q) => q.skill === 'writing')
+      .filter((q) => q.skill === 'writing' && q.subType !== 'word_order')
       .forEach((q) => {
         tasks.push({
           id: q.id,
-          type: q.subType || 'writing',
+          mode: 'sentence',
           prompt: q.prompt,
-          keywords: Array.isArray(q.keywords) ? q.keywords : Array.isArray(q.words) ? q.words : [],
+          keywords: Array.isArray(q.keywords) ? q.keywords : [],
           sampleAnswer: q.sampleAnswer || q.correctAnswer || '',
           explanation: q.explanation || '',
         });
@@ -709,7 +894,7 @@
       const sampleVocab = (data.vocab || [])[idx];
       tasks.push({
         id: `wl-g-${g.id}`,
-        type: 'grammar_writing',
+        mode: 'sentence',
         prompt: `Đặt 1 câu hoàn chỉnh sử dụng cấu trúc "${g.title}" (${g.pattern || ''}):`,
         keywords: sampleVocab ? [sampleVocab.hanzi] : [],
         sampleAnswer: g.example || '',
@@ -724,30 +909,48 @@
     const rootEl = $('writing-lab-root');
     if (!rootEl || !bridge) return;
 
-    const tasks = getWritingLabTasks();
+    const tasks = getWritingLabTasks(writingLabMode);
     if (!tasks.length) {
-      rootEl.innerHTML = '<div class="empty-state card">Chưa có bài tập viết cho cấp độ này.</div>';
+      rootEl.innerHTML = '<div class="empty-state card">Chưa có bài tập viết cho chế độ này.</div>';
       return;
     }
 
     writingLabIndex = ((writingLabIndex % tasks.length) + tasks.length) % tasks.length;
     const task = tasks[writingLabIndex];
 
-    rootEl.innerHTML = `
-      <div class="panel-toolbar card">
-        <div class="toolbar-group">
-          <span class="pill-badge band-badge">HSK ${bridge.getState().activeLevel} · Writing Lab</span>
-          <span class="pill-badge counter-badge">${writingLabIndex + 1} / ${tasks.length}</span>
+    let bodyHtml = '';
+    if (writingLabMode === 'reorder') {
+      const words = task.words || [];
+      const usedSet = new Set(wlReorderSelection);
+      const tray = wlReorderSelection
+        .map((wIdx, pos) => `<button type="button" class="word-chip in-tray" data-wl-tray-pos="${pos}">${esc(words[wIdx] || '')}</button>`)
+        .join('');
+      const bank = words
+        .map((w, wIdx) => `<button type="button" class="word-chip in-bank ${usedSet.has(wIdx) ? 'is-used' : ''}" data-wl-word-idx="${wIdx}" ${usedSet.has(wIdx) ? 'disabled' : ''}>${esc(w)}</button>`)
+        .join('');
+      bodyHtml = `
+        <div class="word-order-tray">${tray || '<span class="tray-placeholder">Nhấn vào các thẻ từ bên dưới để ghép câu...</span>'}</div>
+        <div class="word-order-bank reorder-bank">${bank}</div>
+        <div class="wl-meta-bar">
+          <div class="toolbar-group">
+            <button type="button" id="btn-wl-check-reorder" class="btn btn-primary btn-sm">✓ Kiểm tra trật tự câu</button>
+            <button type="button" id="btn-wl-reset-reorder" class="btn btn-outline btn-sm">↺ Xếp lại</button>
+            <button type="button" id="btn-wl-toggle-sample" class="btn btn-outline btn-sm">👁️ Xem đáp án</button>
+          </div>
+        </div>`;
+    } else if (writingLabMode === 'fill_blank') {
+      bodyHtml = `
+        <div class="options-list">
+          ${(task.options || [])
+            .map((opt, oi) => `<button type="button" class="option-pill" data-wl-fb-opt="${oi}">${String.fromCharCode(65 + oi)}. <span class="hanzi">${esc(opt)}</span></button>`)
+            .join('')}
         </div>
-        <div class="toolbar-group">
-          <button type="button" id="btn-wl-prev" class="btn btn-outline btn-sm">← Bài trước</button>
-          <button type="button" id="btn-wl-next" class="btn btn-outline btn-sm">Bài tiếp →</button>
-          <button type="button" id="btn-wl-goto-stroke" class="btn btn-jade-soft btn-sm">🖌️ Luyện viết nét</button>
-        </div>
-      </div>
-
-      <div class="writing-lab-card card">
-        <p class="question-prompt">${esc(task.prompt)}</p>
+        <div class="wl-meta-bar">
+          <span></span>
+          <button type="button" id="btn-wl-toggle-sample" class="btn btn-outline btn-sm">👁️ Xem giải thích</button>
+        </div>`;
+    } else {
+      bodyHtml = `
         ${
           task.keywords.length
             ? `<div class="keyword-row">${task.keywords
@@ -768,9 +971,31 @@
             <button type="button" id="btn-wl-ai-grade" class="btn btn-jade btn-sm">✨ AI chấm &amp; sửa bài</button>
             <button type="button" id="btn-wl-toggle-sample" class="btn btn-outline btn-sm">👁️ Xem câu mẫu</button>
           </div>
+        </div>`;
+    }
+
+    rootEl.innerHTML = `
+      <div class="panel-toolbar card">
+        <div class="toolbar-group">
+          <select id="wl-mode-select" class="form-select" title="Dạng bài luyện viết">
+            <option value="sentence" ${writingLabMode === 'sentence' ? 'selected' : ''}>Viết câu &amp; Đoạn (Từ khóa/Ngữ pháp)</option>
+            <option value="reorder" ${writingLabMode === 'reorder' ? 'selected' : ''}>Sắp xếp từ thành câu</option>
+            <option value="fill_blank" ${writingLabMode === 'fill_blank' ? 'selected' : ''}>Điền từ đúng ngữ pháp</option>
+          </select>
+          <span class="pill-badge counter-badge">${writingLabIndex + 1} / ${tasks.length}</span>
         </div>
+        <div class="toolbar-group">
+          <button type="button" id="btn-wl-prev" class="btn btn-outline btn-sm">← Bài trước</button>
+          <button type="button" id="btn-wl-next" class="btn btn-outline btn-sm">Bài tiếp →</button>
+          <button type="button" id="btn-wl-goto-stroke" class="btn btn-jade-soft btn-sm">🖌️ Luyện viết nét</button>
+        </div>
+      </div>
+
+      <div class="writing-lab-card card">
+        <p class="question-prompt">${esc(task.prompt)}</p>
+        ${bodyHtml}
         <div id="wl-sample-box" class="review-explanation hidden">
-          <strong>Câu mẫu tham khảo:</strong> <span class="hanzi" lang="zh-CN">${esc(task.sampleAnswer)}</span>
+          <strong>Đáp án / Câu mẫu tham khảo:</strong> <span class="hanzi" lang="zh-CN">${esc(task.sampleAnswer)}</span>
           ${task.sampleAnswer ? `<button type="button" class="btn-icon" data-wl-speak="${esc(task.sampleAnswer)}">🔊</button>` : ''}
           ${task.explanation ? `<div class="muted-meta">${esc(task.explanation)}</div>` : ''}
         </div>
@@ -810,9 +1035,14 @@
       })
       .join('');
 
+    const standards = root.HSK30_STANDARDS || {};
     const matrixHtml = analytics.levelProgress
-      .map(
-        (lp) => `
+      .map((lp) => {
+        const std = standards[lp.level];
+        const stdLine = std
+          ? `<div class="muted-meta">Chuẩn HSK 3.0: ${std.targetVocab} từ · ${std.targetHanzi} chữ Hán</div>`
+          : '';
+        return `
         <div class="matrix-level-card ${lp.level === analytics.activeLevel ? 'is-current' : ''}">
           <div class="daily-goal-head">
             <strong>HSK ${lp.level}</strong>
@@ -821,9 +1051,10 @@
           <div class="progress-track">
             <div class="progress-fill progress-jade" style="width: ${lp.pct}%"></div>
           </div>
-          <div class="muted-meta">${lp.vMastered}/${lp.vTotal} từ · ${lp.gMastered}/${lp.gTotal} ngữ pháp</div>
-        </div>`
-      )
+          <div class="muted-meta">Trong kho: ${lp.vMastered}/${lp.vTotal} từ · ${lp.gMastered}/${lp.gTotal} ngữ pháp</div>
+          ${stdLine}
+        </div>`;
+      })
       .join('');
 
     const catLabels = {
@@ -840,7 +1071,38 @@
       )
       .join('');
 
+    const d1Info = cachedD1Analytics;
+    const retentionDisplay =
+      d1Info?.retentionRate7d !== null && d1Info?.retentionRate7d !== undefined
+        ? `${d1Info.retentionRate7d}% (D1 7 ngày)`
+        : analytics.retentionRate !== null
+        ? `${analytics.retentionRate}%`
+        : '—';
+    const minutesDisplay = Math.max(
+      Number(analytics.totalStudyMinutes) || 0,
+      Number(d1Info?.totalStudyMinutes30d) || 0
+    );
+
     rootEl.innerHTML = `
+      <div class="analytics-kpi-grid">
+        <div class="stat-card stat-compact">
+          <span class="stat-label">Tỷ lệ nhớ lại sau ôn</span>
+          <span class="stat-value stat-highlight">${esc(retentionDisplay)}</span>
+        </div>
+        <div class="stat-card stat-compact">
+          <span class="stat-label">Tổng thời gian học</span>
+          <span class="stat-value stat-highlight">${minutesDisplay} phút</span>
+        </div>
+        <div class="stat-card stat-compact">
+          <span class="stat-label">Chữ Hán đã tập viết</span>
+          <span class="stat-value stat-highlight">${analytics.writtenCharsCount || 0} chữ</span>
+        </div>
+        <div class="stat-card stat-compact">
+          <span class="stat-label">Ôn đúng hạn / Lỗi lặp lại</span>
+          <span class="stat-value">${analytics.onTimeRate !== null ? `${analytics.onTimeRate}%` : '—'} · ${analytics.repeatedMistakesCount || 0} lỗi</span>
+        </div>
+      </div>
+
       <div class="analytics-top-grid">
         <div class="card">
           <h3 class="section-heading">Độ sẵn sàng 4 kỹ năng (HSK ${analytics.activeLevel})</h3>
@@ -863,13 +1125,16 @@
         </div>
 
         <div class="card">
-          <h3 class="section-heading">Nhịp học 7 ngày gần nhất (${analytics.activeDays7d}/${analytics.weeklyGoalDays} ngày)</h3>
+          <div class="unit-sec-head">
+            <h3 class="section-heading">Nhịp học 7 ngày gần nhất (${analytics.activeDays7d}/${analytics.weeklyGoalDays} ngày)</h3>
+            <span id="analytics-d1-badge" class="pill-badge">${d1Info ? `☁️ D1: ${d1Info.totalReviews7d || 0} lượt ôn 7d` : 'Cục bộ'}</span>
+          </div>
           <div class="analytics-bar-chart">${chartBars}</div>
         </div>
       </div>
 
       <div class="card analytics-section-card">
-        <h3 class="section-heading">Tiến độ toàn lộ trình HSK 1–6</h3>
+        <h3 class="section-heading">Tiến độ toàn lộ trình HSK 1–6 (Chuẩn GF0025-2021)</h3>
         <div class="analytics-matrix-grid">${matrixHtml}</div>
       </div>
 
@@ -886,6 +1151,17 @@
         <div id="ai-study-coach-slot" class="ai-tutor-slot hidden"></div>
       </div>
     `;
+
+    if (!bridge.isAdmin() && bridge.getAuthToken() && !cachedD1Analytics) {
+      apiFetch('/user/analytics')
+        .then((res) => {
+          if (res?.ok && res.data) {
+            cachedD1Analytics = res.data;
+            renderAnalyticsPanel();
+          }
+        })
+        .catch(() => {});
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -1020,6 +1296,67 @@
                   )
                   .join('')
               : '<div class="admin-user-empty">Chưa có học liệu nào trong hàng đợi kiểm duyệt.</div>'
+          }
+        </div>
+      `;
+      return;
+    }
+
+    if (adminConsoleTab === 'cms') {
+      const [itemsRes, verRes] = await Promise.all([
+        apiFetch('/admin/cms/items', { admin: true }),
+        apiFetch('/admin/cms/versions', { admin: true }),
+      ]);
+      const items = itemsRes?.ok ? itemsRes.data?.items || [] : [];
+      const versions = verRes?.ok ? verRes.data?.versions || [] : [];
+      const curLvl = bridge.getState().activeLevel || 1;
+      body.innerHTML = `
+        <div class="cms-form-card card">
+          <h4>➕ Thêm học liệu CMS chuẩn HSK 3.0 (GF0025-2021)</h4>
+          <div class="mock-config-grid">
+            <div class="form-field"><label for="cms-level">Cấp độ HSK 3.0</label>
+              <select id="cms-level" class="form-select">${[1, 2, 3, 4, 5, 6].map((l) => `<option value="${l}" ${l === curLvl ? 'selected' : ''}>HSK ${l}</option>`).join('')}</select>
+            </div>
+            <div class="form-field"><label for="cms-type">Loại học liệu</label>
+              <select id="cms-type" class="form-select">
+                <option value="vocab">Từ vựng (vocab)</option>
+                <option value="grammar">Ngữ pháp (grammar)</option>
+                <option value="news">Bài đọc (news)</option>
+                <option value="mock">Câu thi thử (mock)</option>
+              </select>
+            </div>
+            <div class="form-field"><label for="cms-topic">Chủ đề</label><input id="cms-topic" class="form-input" value="Đời sống" maxlength="60" /></div>
+            <div class="form-field"><label for="cms-title">Hán tự / Tiêu đề</label><input id="cms-title" class="form-input" placeholder="Ví dụ: 人工智能" maxlength="160" /></div>
+            <div class="form-field"><label for="cms-pinyin">Pinyin / Cấu trúc</label><input id="cms-pinyin" class="form-input" placeholder="réngōng zhìnéng" maxlength="160" /></div>
+            <div class="form-field"><label for="cms-meaning">Nghĩa / Giải thích</label><input id="cms-meaning" class="form-input" placeholder="Trí tuệ nhân tạo" maxlength="200" /></div>
+          </div>
+          <div class="toolbar-group">
+            <button type="button" id="btn-cms-create" class="btn btn-primary btn-sm">💾 Lưu &amp; Xuất bản CMS</button>
+            <button type="button" id="btn-cms-publish-version" class="btn btn-jade btn-sm">🏷️ Đóng gói phiên bản HSK ${curLvl}</button>
+          </div>
+        </div>
+        ${versions.length ? `<div class="muted-meta" style="margin:0.5rem 0;">Phiên bản gần nhất: ${versions.slice(0, 3).map((v) => `${esc(v.version_tag)} (HSK ${v.level})`).join(' · ')}</div>` : ''}
+        <div class="admin-users-list">
+          ${
+            items.length
+              ? items
+                  .map(
+                    (it) => `
+                  <div class="admin-user-card">
+                    <div class="admin-user-top">
+                      <strong>HSK ${it.level} · [${esc(it.item_type)}] ${esc(it.title)}</strong>
+                      <span class="pill-badge">${esc(it.status)} · v${it.version || 1}</span>
+                    </div>
+                    <div class="muted-meta">${esc(it.source_label)} · Chủ đề: ${esc(it.topic || 'Tổng hợp')}</div>
+                    <div class="admin-user-actions">
+                      <button type="button" class="btn btn-jade btn-xs" data-cms-status="${esc(it.id)}:published">🚀 Xuất bản</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-cms-status="${esc(it.id)}:draft">📝 Nháp</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-cms-delete="${esc(it.id)}">🗑️ Xóa</button>
+                    </div>
+                  </div>`
+                  )
+                  .join('')
+              : '<div class="admin-user-empty">Chưa có mục CMS nào trên D1.</div>'
           }
         </div>
       `;
@@ -1250,6 +1587,7 @@
     $('listening-lab-root')?.addEventListener('change', (e) => {
       if (e.target.id === 'ls-mode-select') {
         listeningMode = e.target.value || 'mcq';
+        listeningReorderSelection = [];
         renderListeningLabPanel();
       }
     });
@@ -1257,6 +1595,23 @@
       const items = getListeningItems();
       const item = items[listeningIndex];
       if (!item) return;
+
+      const recordListeningWrong = (userAnswer, correctAnswer) => {
+        bridge.recordMistake?.({
+          id: `ls-${item.id}-${listeningMode}`,
+          level: bridge.getState().activeLevel,
+          skill: 'listening',
+          subType: `listening_${listeningMode}`,
+          category: 'listening',
+          prompt: item.prompt || `Nghe câu: ${item.hanzi}`,
+          audioText: item.hanzi,
+          options: item.options || null,
+          answerIndex: item.answerIndex || 0,
+          correctAnswer: String(correctAnswer || item.hanzi),
+          userAnswer: String(userAnswer || ''),
+          explanation: item.explanation || '',
+        });
+      };
 
       if (e.target.closest('#btn-ls-play')) {
         bridge.speakChinese(item.hanzi, listeningSpeed);
@@ -1278,11 +1633,13 @@
       }
       if (e.target.closest('#btn-ls-prev')) {
         listeningIndex -= 1;
+        listeningReorderSelection = [];
         renderListeningLabPanel();
         return;
       }
       if (e.target.closest('#btn-ls-next')) {
         listeningIndex += 1;
+        listeningReorderSelection = [];
         renderListeningLabPanel();
         return;
       }
@@ -1292,7 +1649,7 @@
         const ok = picked === item.answerIndex;
         const fb = $('ls-feedback');
         if (fb) {
-          fb.textContent = ok ? `✅ Chính xác! ${item.explanation}` : `❌ Chưa đúng. Đáp án: ${item.meaning}`;
+          fb.textContent = ok ? `✅ Chính xác! ${item.explanation}` : `❌ Chưa đúng (đã lưu Sổ lỗi sai). Đáp án: ${item.meaning}`;
           fb.className = `mistake-retry-feedback ${ok ? 'is-ok' : 'is-err'}`;
         }
         if (ok) {
@@ -1306,6 +1663,67 @@
           });
           bridge.saveState();
           renderDashboardActionPanel();
+        } else {
+          recordListeningWrong(item.options?.[picked] || '', item.meaning);
+        }
+        return;
+      }
+      const clozeBtn = e.target.closest('[data-ls-cloze-opt]');
+      if (clozeBtn) {
+        const cloze = buildListeningCloze(item, items);
+        const picked = Number(clozeBtn.dataset.lsClozeOpt);
+        const ok = picked === cloze.answerIndex;
+        const fb = $('ls-feedback');
+        if (fb) {
+          fb.textContent = ok
+            ? `✅ Chính xác! Toàn câu: ${item.hanzi}`
+            : `❌ Chưa đúng (đã lưu Sổ lỗi sai). Đáp án điền vào: ${cloze.missing}`;
+          fb.className = `mistake-retry-feedback ${ok ? 'is-ok' : 'is-err'}`;
+        }
+        if (ok) {
+          bridge.recordStudyMetric({ listening: 1, minutes: 1 });
+          bridge.saveState();
+        } else {
+          recordListeningWrong(cloze.options[picked] || '', cloze.missing);
+        }
+        return;
+      }
+      const tokBtn = e.target.closest('[data-ls-token-idx]');
+      if (tokBtn) {
+        const idx = Number(tokBtn.dataset.lsTokenIdx);
+        if (!listeningReorderSelection.includes(idx)) {
+          listeningReorderSelection.push(idx);
+          renderListeningLabPanel();
+        }
+        return;
+      }
+      const trayBtn = e.target.closest('[data-ls-tray-pos]');
+      if (trayBtn) {
+        listeningReorderSelection.splice(Number(trayBtn.dataset.lsTrayPos), 1);
+        renderListeningLabPanel();
+        return;
+      }
+      if (e.target.closest('#btn-ls-reset-reorder')) {
+        listeningReorderSelection = [];
+        renderListeningLabPanel();
+        return;
+      }
+      if (e.target.closest('#btn-ls-check-reorder')) {
+        const reorder = buildListeningReorder(item);
+        const built = listeningReorderSelection.map((i) => reorder.shuffled[i]?.t || '').join('');
+        const ok = built.length > 0 && built === reorder.targetAnswer;
+        const fb = $('ls-feedback');
+        if (fb) {
+          fb.textContent = ok
+            ? `✅ Chính xác! ${item.hanzi}`
+            : `❌ Chưa khớp (đã lưu Sổ lỗi sai). Đáp án đúng: ${reorder.targetAnswer}`;
+          fb.className = `mistake-retry-feedback ${ok ? 'is-ok' : 'is-err'}`;
+        }
+        if (ok) {
+          bridge.recordStudyMetric({ listening: 1, minutes: 1 });
+          bridge.saveState();
+        } else {
+          recordListeningWrong(built || '(Chưa xếp)', reorder.targetAnswer);
         }
         return;
       }
@@ -1324,11 +1742,21 @@
         if (ok) {
           bridge.recordStudyMetric({ listening: 1, minutes: 1 });
           bridge.saveState();
+        } else {
+          recordListeningWrong(val || '(Trống)', item.hanzi);
         }
       }
     });
 
     // Writing Lab delegation
+    $('writing-lab-root')?.addEventListener('change', (e) => {
+      if (e.target.id === 'wl-mode-select') {
+        writingLabMode = e.target.value || 'sentence';
+        writingLabIndex = 0;
+        wlReorderSelection = [];
+        renderWritingLabPanel();
+      }
+    });
     $('writing-lab-root')?.addEventListener('input', (e) => {
       if (e.target.id === 'wl-answer-input') {
         const cntEl = $('wl-char-count');
@@ -1336,7 +1764,7 @@
       }
     });
     $('writing-lab-root')?.addEventListener('click', async (e) => {
-      const tasks = getWritingLabTasks();
+      const tasks = getWritingLabTasks(writingLabMode);
       const task = tasks[writingLabIndex];
       if (!task) return;
 
@@ -1347,11 +1775,13 @@
       }
       if (e.target.closest('#btn-wl-prev')) {
         writingLabIndex -= 1;
+        wlReorderSelection = [];
         renderWritingLabPanel();
         return;
       }
       if (e.target.closest('#btn-wl-next')) {
         writingLabIndex += 1;
+        wlReorderSelection = [];
         renderWritingLabPanel();
         return;
       }
@@ -1361,6 +1791,57 @@
       }
       if (e.target.closest('#btn-wl-toggle-sample')) {
         $('wl-sample-box')?.classList.toggle('hidden');
+        return;
+      }
+      const wlWordBtn = e.target.closest('[data-wl-word-idx]');
+      if (wlWordBtn) {
+        const idx = Number(wlWordBtn.dataset.wlWordIdx);
+        if (!wlReorderSelection.includes(idx)) {
+          wlReorderSelection.push(idx);
+          renderWritingLabPanel();
+        }
+        return;
+      }
+      const wlTrayBtn = e.target.closest('[data-wl-tray-pos]');
+      if (wlTrayBtn) {
+        wlReorderSelection.splice(Number(wlTrayBtn.dataset.wlTrayPos), 1);
+        renderWritingLabPanel();
+        return;
+      }
+      if (e.target.closest('#btn-wl-reset-reorder')) {
+        wlReorderSelection = [];
+        renderWritingLabPanel();
+        return;
+      }
+      if (e.target.closest('#btn-wl-check-reorder')) {
+        const words = task.words || [];
+        const built = wlReorderSelection.map((i) => words[i] || '').join('');
+        const norm = (s) => String(s || '').replace(/[。！？，、.\s]/g, '');
+        const ok = built.length > 0 && norm(built) === norm(task.correctAnswer);
+        const fb = $('wl-feedback-box');
+        if (fb) {
+          fb.classList.remove('hidden');
+          fb.innerHTML = `<div class="ai-tutor-box">${ok ? `✅ Chính xác! ${esc(task.correctAnswer)}` : `❌ Chưa đúng. Trật tự chuẩn: ${esc(task.correctAnswer)}`}</div>`;
+        }
+        if (ok) {
+          bridge.recordStudyMetric({ writing: 1, minutes: 2 });
+          bridge.saveState();
+        }
+        return;
+      }
+      const wlFbBtn = e.target.closest('[data-wl-fb-opt]');
+      if (wlFbBtn) {
+        const picked = Number(wlFbBtn.dataset.wlFbOpt);
+        const ok = picked === Number(task.answerIndex);
+        const fb = $('wl-feedback-box');
+        if (fb) {
+          fb.classList.remove('hidden');
+          fb.innerHTML = `<div class="ai-tutor-box">${ok ? `✅ Chính xác! ${esc(task.explanation)}` : `❌ Chưa đúng. Đáp án: ${esc(task.sampleAnswer)}. ${esc(task.explanation)}`}</div>`;
+        }
+        if (ok) {
+          bridge.recordStudyMetric({ writing: 1, minutes: 1 });
+          bridge.saveState();
+        }
         return;
       }
       if (e.target.closest('#btn-wl-check')) {
@@ -1400,12 +1881,20 @@
           if (!check.valid) throw new Error(check.error);
           const r = check.cleaned;
           if (fb) {
+            const errHtml = r.definiteErrors?.length
+              ? `<div class="wl-errors-box"><strong>❌ Lỗi chắc chắn cần sửa:</strong><ul>${r.definiteErrors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`
+              : `<div class="wl-errors-box is-clean"><strong>✅ Không phát hiện lỗi ngữ pháp/trật tự từ rõ ràng.</strong></div>`;
+            const sugHtml = r.styleSuggestions?.length
+              ? `<div class="wl-suggestions-box"><strong>💡 Gợi ý diễn đạt tự nhiên hơn (không bắt buộc):</strong><ul>${r.styleSuggestions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`
+              : '';
             fb.innerHTML = `
               <div class="ai-tutor-box">
-                <strong>✨ AI Chấm bài: ${r.score}/10</strong>
-                ${r.correctedSentence ? `<div><strong>Câu tự nhiên hơn:</strong> <span class="hanzi" lang="zh-CN">${esc(r.correctedSentence)}</span></div>` : ''}
+                <strong>✨ AI Chấm bài (HSK 3.0): ${r.score}/10</strong>
+                ${r.correctedSentence ? `<div><strong>Câu gợi ý:</strong> <span class="hanzi" lang="zh-CN">${esc(r.correctedSentence)}</span></div>` : ''}
                 ${r.correctedPinyin ? `<div class="muted-meta">${esc(r.correctedPinyin)}</div>` : ''}
                 <div>${esc(r.summary)}</div>
+                ${errHtml}
+                ${sugHtml}
               </div>`;
           }
           bridge.recordStudyMetric({ writing: 1, minutes: 3 });
@@ -1523,6 +2012,69 @@
           body: { status: nextStatus },
         });
         loadAdminConsoleTab('reviews');
+        return;
+      }
+      if (e.target.closest('#btn-cms-create')) {
+        const level = Number($('cms-level')?.value) || 1;
+        const itemType = $('cms-type')?.value || 'vocab';
+        const topic = ($('cms-topic')?.value || 'Đời sống').trim();
+        const title = ($('cms-title')?.value || '').trim();
+        const pinyin = ($('cms-pinyin')?.value || '').trim();
+        const meaning = ($('cms-meaning')?.value || '').trim();
+        if (!title) {
+          bridge.showToast('Vui lòng nhập Hán tự / Tiêu đề học liệu.', 'warning');
+          return;
+        }
+        const payload =
+          itemType === 'vocab'
+            ? { hanzi: title, pinyin, meaning, pos: 'HSK 3.0 CMS', example: title, examplePinyin: pinyin, exampleMeaning: meaning, topic }
+            : itemType === 'grammar'
+            ? { title, pattern: pinyin, explanation: meaning, examples: [{ hanzi: title, pinyin, meaning }] }
+            : itemType === 'news'
+            ? { title, titlePinyin: pinyin, titleMeaning: meaning, category: topic, paragraphs: [{ hanzi: title, pinyin, meaning }], keyVocab: [], questions: [] }
+            : { skill: 'reading', subType: 'fill_blank', prompt: title, promptPinyin: pinyin, options: [meaning || 'A', 'B', 'C', 'D'], answerIndex: 0, explanation: meaning };
+        const res = await apiFetch('/admin/cms/items', {
+          method: 'POST',
+          admin: true,
+          body: { level, itemType, topic, title, status: 'published', payload },
+        });
+        if (res?.ok) {
+          bridge.showToast('Đã lưu và xuất bản học liệu CMS lên D1!', 'success');
+          bridge.reloadCms?.();
+          loadAdminConsoleTab('cms');
+        }
+        return;
+      }
+      const cmsStatusBtn = e.target.closest('[data-cms-status]');
+      if (cmsStatusBtn) {
+        const [id, status] = cmsStatusBtn.dataset.cmsStatus.split(':');
+        await apiFetch(`/admin/cms/items/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          admin: true,
+          body: { status },
+        });
+        bridge.reloadCms?.();
+        loadAdminConsoleTab('cms');
+        return;
+      }
+      const cmsDelBtn = e.target.closest('[data-cms-delete]');
+      if (cmsDelBtn) {
+        const id = cmsDelBtn.dataset.cmsDelete;
+        await apiFetch(`/admin/cms/items/${encodeURIComponent(id)}`, { method: 'DELETE', admin: true });
+        bridge.reloadCms?.();
+        loadAdminConsoleTab('cms');
+        bridge.showToast('Đã xóa học liệu CMS.', 'info');
+        return;
+      }
+      if (e.target.closest('#btn-cms-publish-version')) {
+        const lvl = bridge.getState().activeLevel || 1;
+        await apiFetch('/admin/cms/versions', {
+          method: 'POST',
+          admin: true,
+          body: { level: lvl, versionTag: `HSK3.0-L${lvl}-${new Date().toISOString().slice(0, 10)}` },
+        });
+        bridge.showToast(`Đã ghi nhận phiên bản học liệu HSK ${lvl}!`, 'success');
+        loadAdminConsoleTab('cms');
       }
     });
   }

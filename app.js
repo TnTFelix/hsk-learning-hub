@@ -531,11 +531,17 @@
       if (!raw) return base;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return base;
-      const apiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+      // Bảo mật (§10.2): KHÔNG bao giờ giữ API key ở trình duyệt — xóa khóa cũ nếu còn tồn tại.
+      const apiKey = '';
+      if (typeof parsed.apiKey === 'string' && parsed.apiKey) {
+        try {
+          localStorage.setItem(API_CONFIG_KEY, JSON.stringify({ ...parsed, apiKey: '' }));
+        } catch (_) {}
+      }
       let model = VALID_GEMINI_MODELS.includes(parsed.model)
         ? parsed.model
         : DEFAULT_GEMINI_MODEL;
-      if (!apiKey && (model === 'gemini-2.5-flash' || model === 'gemini-2.5-pro')) {
+      if (model === 'gemini-2.5-flash' || model === 'gemini-2.5-pro') {
         model = DEFAULT_GEMINI_MODEL;
       }
       return {
@@ -1644,6 +1650,103 @@
     reader.readAsText(file, 'utf-8');
   }
 
+  function exportPersonalData() {
+    if (!isUserLoggedIn() && !isAdmin()) {
+      showToast('Vui lòng đăng nhập để xuất sao lưu cá nhân.', 'warning');
+      return;
+    }
+    const clean = Core.prepareCloudSyncPayload(state, HSK_LEGACY_VOCAB_ID_MAP);
+    const payload = {
+      app: 'HSK Learning & Practice Hub',
+      schemaVersion: 3,
+      exportedAt: new Date().toISOString(),
+      data: clean,
+    };
+    const jsonStr = JSON.stringify(payload, null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `hsk-hub-personal-${getLocalDateStr()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('Đã tải xuống bản sao lưu tiến độ cá nhân (không chứa secret/token).', 'success');
+  }
+
+  function importPersonalData(file) {
+    if (!isUserLoggedIn() && !isAdmin()) {
+      showToast('Vui lòng đăng nhập trước khi khôi phục dữ liệu.', 'warning');
+      return;
+    }
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error('File JSON không hợp lệ.');
+        }
+        const incoming = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+        if (!('srs' in incoming) && !('masteredGrammar' in incoming) && !('mockScores' in incoming) && !('studyLog' in incoming)) {
+          throw new Error('Cấu trúc file sao lưu không khớp với HSK Hub.');
+        }
+        state = mergeLearningStates(state, incoming);
+        saveState();
+        renderAll();
+        showToast('Khôi phục dữ liệu cá nhân thành công!', 'success');
+      } catch (err) {
+        showToast(`Lỗi khôi phục JSON: ${err.message}`, 'error');
+      }
+    };
+    reader.onerror = () => showToast('Không thể đọc file đã chọn.', 'error');
+    reader.readAsText(file, 'utf-8');
+  }
+
+  function recordMistakeEntry(entry) {
+    if (!entry || !entry.id || !entry.prompt) return;
+    const cat = Core.classifyMistake(entry);
+    const idx = state.mistakes.findIndex((m) => m.id === entry.id);
+    const prevCount = idx >= 0 ? Number(state.mistakes[idx].wrongCount) || 1 : 0;
+    const record = {
+      id: String(entry.id),
+      level: Number(entry.level) || state.activeLevel,
+      skill: entry.skill || 'listening',
+      subType: entry.subType || 'listening_mcq',
+      category: cat,
+      prompt: String(entry.prompt),
+      audioText: entry.audioText || '',
+      options: Array.isArray(entry.options) ? entry.options : null,
+      answerIndex: entry.answerIndex !== undefined ? entry.answerIndex : 0,
+      correctAnswer: String(entry.correctAnswer || ''),
+      userAnswer: String(entry.userAnswer || ''),
+      explanation: String(entry.explanation || ''),
+      wrongCount: prevCount + 1,
+      wrongAt: new Date().toISOString(),
+    };
+    if (state.deletedMistakeIds && typeof state.deletedMistakeIds === 'object') {
+      delete state.deletedMistakeIds[record.id];
+    }
+    if (idx >= 0) {
+      state.mistakes[idx] = record;
+    } else {
+      state.mistakes.unshift(record);
+    }
+    saveState();
+    renderDashboard();
+    renderMistakesNotebook();
+    bgSyncUserApi('/user/mistakes', 'POST', {
+      id: record.id,
+      category: record.category,
+      skill: record.skill,
+      level: record.level,
+      prompt: record.prompt,
+      correctAnswer: record.correctAnswer,
+      userAnswer: record.userAnswer,
+    });
+  }
+
   // --------------------------------------------------------------------------
   // Seed + Custom Data Accessors & Deduplication
   // --------------------------------------------------------------------------
@@ -1672,8 +1775,53 @@
     Core.mergeCustomArrays(target, incoming);
   }
 
+  let cmsPublishedItems = [];
+
+  async function loadPublishedCmsContent() {
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl) return;
+    try {
+      const res = await fetch(`${proxyUrl}/content/published`, { method: 'GET' });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (data?.ok && Array.isArray(data.items)) {
+        cmsPublishedItems = data.items;
+        renderAll();
+      }
+    } catch (_) {}
+  }
+
+  function getCmsBucket(level) {
+    const out = { vocab: [], grammar: [], confusables: [], mockQuestions: [], news: [] };
+    cmsPublishedItems
+      .filter((it) => Number(it.level) === Number(level) && it.payload && typeof it.payload === 'object')
+      .forEach((it) => {
+        const p = { ...it.payload, id: it.payload.id || it.id, source: it.sourceLabel };
+        if (it.itemType === 'vocab') out.vocab.push({ topic: it.topic || 'Đời sống', ...p });
+        else if (it.itemType === 'grammar') out.grammar.push(p);
+        else if (it.itemType === 'news') out.news.push(p);
+        else if (it.itemType === 'mock') out.mockQuestions.push(p);
+      });
+    return out;
+  }
+
   function getLevelData(level) {
-    const base = (typeof HSK_DEFAULT_DATA !== 'undefined' && HSK_DEFAULT_DATA[level]) || {
+    const cms = getCmsBucket(level);
+    const base0 = (typeof HSK_DEFAULT_DATA !== 'undefined' && HSK_DEFAULT_DATA[level]) || null;
+    const base = base0
+      ? {
+          ...base0,
+          vocab: [...(base0.vocab || []), ...cms.vocab],
+          grammar: [...(base0.grammar || []), ...cms.grammar],
+          mockQuestions: [...(base0.mockQuestions || []), ...cms.mockQuestions],
+          news: [...(base0.news || []), ...cms.news],
+        }
+      : null;
+    return getLevelDataInternal(level, base);
+  }
+
+  function getLevelDataInternal(level, baseOverride) {
+    const base = baseOverride || {
       level,
       title: `HSK ${level}`,
       band: '',
@@ -1984,6 +2132,9 @@
       if (mode === 'mastered') {
         return Boolean(rec && rec.level === 'mastered');
       }
+      if (mode === 'custom') {
+        return Boolean(v.isCustom);
+      }
       return true;
     });
 
@@ -2067,6 +2218,13 @@
           ? `🧩 Chiết tự: ${current.radicalTip}`
           : '';
       }
+      if ($('fc-back-histories')) {
+        const rec = state.srs[current.id];
+        const hv = current.hanViet ? `Âm Hán-Việt: ${current.hanViet} · ` : '';
+        $('fc-back-histories').textContent = rec
+          ? `${hv}Số lần ôn: ${Number(rec.reviewsCount) || 1} · Số lần quên: ${Number(rec.lapses) || 0}`
+          : `${hv}Chưa ôn lần nào`;
+      }
     }
 
     renderVocabGrid(current?.id);
@@ -2112,6 +2270,48 @@
         `;
       })
       .join('');
+  }
+
+  function addCustomVocab() {
+    const hanzi = ($('cv-hanzi')?.value || '').trim();
+    const pinyin = ($('cv-pinyin')?.value || '').trim();
+    const meaning = ($('cv-meaning')?.value || '').trim();
+    if (!hanzi || !pinyin || !meaning) {
+      showToast('Cần nhập đủ Hán tự, Pinyin và Nghĩa tiếng Việt.', 'warning');
+      return;
+    }
+    if (!/[\u4e00-\u9fff]/.test(hanzi)) {
+      showToast('Hán tự phải chứa ít nhất 1 chữ Hán.', 'warning');
+      return;
+    }
+    const data = getLevelData(state.activeLevel);
+    if (data.vocab.some((v) => v.hanzi === hanzi)) {
+      showToast(`"${hanzi}" đã có trong bộ từ HSK ${state.activeLevel}.`, 'info');
+      return;
+    }
+    const bucket = ensureCustomBucket(state.activeLevel);
+    bucket.vocab.push({
+      id: generateId(`hsk${state.activeLevel}_cv`),
+      hanzi,
+      pinyin,
+      hanViet: ($('cv-hanviet')?.value || '').trim(),
+      pos: 'Từ cá nhân',
+      meaning,
+      example: ($('cv-example')?.value || '').trim() || hanzi,
+      examplePinyin: '',
+      exampleMeaning: '',
+      radicalTip: '',
+      topic: ($('cv-topic')?.value || '').trim() || 'Bộ từ cá nhân',
+      isCustom: true,
+    });
+    bucket.updatedAt = new Date().toISOString();
+    ['cv-hanzi', 'cv-pinyin', 'cv-hanviet', 'cv-meaning', 'cv-example', 'cv-topic'].forEach((id) => {
+      if ($(id)) $(id).value = '';
+    });
+    saveState();
+    renderDashboard();
+    renderFlashcardView();
+    showToast(`Đã thêm "${hanzi}" vào Bộ từ cá nhân!`, 'success');
   }
 
   function rateCurrentCard(rating) {
@@ -2235,6 +2435,7 @@
           `<button type="button" class="hw-char-pill ${idx === hwCharIndex ? 'active' : ''}" data-char-idx="${idx}">${escapeHtml(ch)}</button>`
       )
       .join('');
+    updateHwHistoryBadge();
   }
 
   function loadWritingChar(char) {
@@ -2262,6 +2463,7 @@
     }
 
     const boxSize = Math.min(target.clientWidth || 280, 280);
+    hwOutlineVisible = true;
     hwInstance = HanziWriter.create('hanzi-writer-target', char, {
       width: boxSize,
       height: boxSize,
@@ -2279,15 +2481,34 @@
     });
   }
 
-  function startHwQuiz() {
+  function updateHwHistoryBadge() {
+    const badge = $('hw-history-badge');
+    if (!badge) return;
+    const hist = state.writingHistory || {};
+    const chars = Object.keys(hist).length;
+    const total = Object.values(hist).reduce((a, h) => a + (Number(h.count) || 0), 0);
+    const cur = hwChars[hwCharIndex];
+    const curCount = cur && hist[cur] ? Number(hist[cur].count) || 0 : 0;
+    badge.textContent = `Đã luyện viết ${chars} chữ · ${total} lần hoàn thành${cur ? ` · Chữ "${cur}": ${curCount} lần` : ''}`;
+  }
+
+  function startHwQuiz(memoryMode = false) {
     const feedback = $('hw-feedback');
     if (!hwInstance) {
       showToast('Hanzi Writer chưa sẵn sàng để chấm nét.', 'error');
       return;
     }
     const char = hwChars[hwCharIndex] || '';
+    if (memoryMode) {
+      try {
+        hwInstance.hideOutline();
+        hwOutlineVisible = false;
+      } catch (_) {}
+    }
     if (feedback) {
-      feedback.textContent = `Hãy dùng chuột hoặc ngón tay viết chữ "${char}" theo đúng thứ tự nét...`;
+      feedback.textContent = memoryMode
+        ? `🧠 Viết theo trí nhớ chữ "${char}" (đã ẩn nét mờ). Lưu ý: hệ thống chỉ so khớp thứ tự/hình nét mô phỏng, không phải nhận diện chữ viết tay tự do.`
+        : `Hãy dùng chuột hoặc ngón tay viết chữ "${char}" theo đúng thứ tự nét...`;
       feedback.className = 'hw-feedback feedback-info';
     }
     hwInstance.quiz({
@@ -2304,7 +2525,19 @@
         }
       },
       onComplete(summaryData) {
-        recordStudyAction();
+        if (!state.writingHistory || typeof state.writingHistory !== 'object') state.writingHistory = {};
+        const ch = summaryData.character || char;
+        const prev = state.writingHistory[ch] || { count: 0, quizPassed: 0 };
+        state.writingHistory[ch] = {
+          count: (Number(prev.count) || 0) + 1,
+          quizPassed: (Number(prev.quizPassed) || 0) + (summaryData.totalMistakes === 0 ? 1 : 0),
+          memoryCount: (Number(prev.memoryCount) || 0) + (memoryMode ? 1 : 0),
+          lastPracticed: Date.now(),
+        };
+        recordStudyMetric({ writing: 1, minutes: 1 });
+        saveState();
+        updateHwHistoryBadge();
+        PlatformUI?.renderAll();
         if (feedback) {
           feedback.textContent = `🎉 Hoàn thành chữ "${summaryData.character}"! Tổng số lần sai: ${summaryData.totalMistakes}.`;
           feedback.className = 'hw-feedback feedback-success';
@@ -2353,7 +2586,37 @@
                   </div>
                 </div>
                 <p class="grammar-explanation">${escapeHtml(g.explanation)}</p>
+                ${
+                  Array.isArray(g.structureDiagram) && g.structureDiagram.length
+                    ? `<div class="grammar-diagram" aria-label="Sơ đồ cấu trúc câu">${g.structureDiagram
+                        .map((part, i) => `${i ? '<span class="gd-plus">+</span>' : ''}<span class="gd-block">${escapeHtml(part)}</span>`)
+                        .join('')}</div>`
+                    : ''
+                }
                 <div class="grammar-examples">${examplesHtml}</div>
+                ${
+                  g.commonMistake
+                    ? `<div class="grammar-mistake-box">
+                        <div class="gm-wrong">❌ <span class="hanzi">${escapeHtml(g.commonMistake.wrong)}</span></div>
+                        <div class="gm-right">✅ <span class="hanzi">${escapeHtml(g.commonMistake.right)}</span></div>
+                        <div class="muted-meta">${escapeHtml(g.commonMistake.reason || '')}</div>
+                      </div>`
+                    : ''
+                }
+                ${
+                  g.drill && Array.isArray(g.drill.options)
+                    ? `<div class="grammar-drill" data-drill-for="${escapeHtml(g.id)}">
+                        <div class="gm-drill-title">📝 Bài tập nhanh: ${escapeHtml(g.drill.prompt)}</div>
+                        <div class="options-list">${g.drill.options
+                          .map(
+                            (opt, oi) =>
+                              `<button type="button" class="option-pill" data-grammar-drill="${escapeHtml(g.id)}:${oi}">${String.fromCharCode(65 + oi)}. ${escapeHtml(opt)}</button>`
+                          )
+                          .join('')}</div>
+                        <div class="mistake-retry-feedback" id="grammar-drill-fb-${escapeHtml(g.id)}"></div>
+                      </div>`
+                    : ''
+                }
                 <div class="grammar-card-actions">
                   <button type="button" class="btn btn-sm ${mastered ? 'btn-jade' : 'btn-outline'}" data-grammar-toggle="${escapeHtml(g.id)}">
                     ${mastered ? '✅ Đã nắm vững' : '⬜ Đánh dấu đã nắm vững'}
@@ -2426,6 +2689,7 @@
       if (!el) return;
       el.classList.toggle('hidden', k !== viewName);
     });
+    if (viewName === 'lobby') renderMockScoreHistory();
   }
 
   function startMockExam() {
@@ -2447,16 +2711,19 @@
       else answers[q.id] = null;
     });
 
-    const totalSec = durationMode === 'quick' ? 15 * 60 : (Number(data.examMinutes) || 40) * 60;
+    const isUntimed = durationMode === 'untimed';
+    const totalSec = isUntimed ? 0 : durationMode === 'quick' ? 15 * 60 : (Number(data.examMinutes) || 40) * 60;
     if (activeExam?.timerId) clearInterval(activeExam.timerId);
 
     activeExam = {
       level: state.activeLevel,
       skill,
       durationMode,
+      untimed: isUntimed,
       questions,
       answers,
       remainingSeconds: totalSec,
+      elapsedSeconds: 0,
       timerId: null,
     };
 
@@ -2466,6 +2733,11 @@
 
     activeExam.timerId = setInterval(() => {
       if (!activeExam) return;
+      if (activeExam.untimed) {
+        activeExam.elapsedSeconds += 1;
+        updateExamTimerDisplay();
+        return;
+      }
       activeExam.remainingSeconds = Math.max(0, activeExam.remainingSeconds - 1);
       updateExamTimerDisplay();
       if (activeExam.remainingSeconds === 0) {
@@ -2478,11 +2750,58 @@
   function updateExamTimerDisplay() {
     const timerEl = $('exam-timer');
     if (!timerEl || !activeExam) return;
+    if (activeExam.untimed) {
+      const e = activeExam.elapsedSeconds || 0;
+      timerEl.textContent = `♾️ Không giới hạn · đã làm ${String(Math.floor(e / 60)).padStart(2, '0')}:${String(e % 60).padStart(2, '0')}`;
+      timerEl.classList.remove('timer-warning');
+      return;
+    }
     const sec = activeExam.remainingSeconds;
     const mins = Math.floor(sec / 60);
     const rem = sec % 60;
     timerEl.textContent = `⏱️ ${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
     timerEl.classList.toggle('timer-warning', sec <= 120);
+  }
+
+  function renderMockScoreHistory() {
+    const el = $('mock-score-history');
+    if (!el) return;
+    const rows = [];
+    Object.entries(state.mockScores || {}).forEach(([lvl, arr]) => {
+      (Array.isArray(arr) ? arr : []).forEach((s) => rows.push({ lvl, ...s }));
+    });
+    rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    if (!rows.length) {
+      el.innerHTML = '<div class="muted-meta">Chưa có lịch sử thi thử. Hãy làm bài đầu tiên!</div>';
+      return;
+    }
+    const recent = rows.slice(0, 8);
+    const maxPct = 100;
+    el.innerHTML = `
+      <div class="score-history-bars">
+        ${recent
+          .slice()
+          .reverse()
+          .map((r) => {
+            const pct = r.total ? Math.round((Number(r.score) / Number(r.total)) * 100) : 0;
+            return `<div class="sh-col" title="HSK ${escapeHtml(r.lvl)} · ${escapeHtml(r.skill || 'all')} · ${r.score}/${r.total}">
+              <div class="sh-bar" style="height:${Math.max(6, (pct / maxPct) * 100)}%"></div>
+              <span class="sh-val">${pct}%</span>
+              <span class="sh-lbl">HSK${escapeHtml(r.lvl)}</span>
+            </div>`;
+          })
+          .join('')}
+      </div>
+      <div class="muted-meta">So sánh ${recent.length} lần thi gần nhất${
+        recent.length > 1
+          ? ` · Lần mới nhất ${
+              Math.round((recent[0].score / Math.max(1, recent[0].total)) * 100) -
+                Math.round((recent[1].score / Math.max(1, recent[1].total)) * 100) >= 0
+                ? '↑ tăng/giữ'
+                : '↓ giảm'
+            } so với lần trước`
+          : ''
+      }.</div>`;
   }
 
   function updateExamHeader() {
@@ -2994,12 +3313,33 @@
       return;
     }
 
+    const lookupDict = new Map();
+    [...(article.keyVocab || []), ...data.vocab].forEach((v) => {
+      if (v && v.hanzi && !lookupDict.has(v.hanzi)) lookupDict.set(v.hanzi, v);
+    });
+    const highlightText = (text) => {
+      const raw = String(text || '');
+      const words = Array.from(lookupDict.keys())
+        .filter((w) => w.length >= 1 && raw.includes(w) && (w.length >= 2 || (article.keyVocab || []).some((k) => k.hanzi === w)))
+        .sort((a, b) => b.length - a.length);
+      if (!words.length) return escapeHtml(raw);
+      const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'g');
+      return raw
+        .split(re)
+        .map((seg) =>
+          lookupDict.has(seg) && words.includes(seg)
+            ? `<span class="lookup-word" role="button" tabindex="0" data-lookup-word="${escapeHtml(seg)}">${escapeHtml(seg)}</span>`
+            : escapeHtml(seg)
+        )
+        .join('');
+    };
+
     const paragraphsHtml = (article.paragraphs || [])
       .map(
         (p, pIdx) => `
         <div class="news-paragraph">
           <div class="news-para-top">
-            <p class="news-paragraph-hanzi">${escapeHtml(p.hanzi)}</p>
+            <p class="news-paragraph-hanzi">${highlightText(p.hanzi)}</p>
             <button type="button" class="btn-icon" data-speak-news-para="${pIdx}" title="Đọc đoạn này">🔊</button>
           </div>
           <p class="news-paragraph-pinyin pinyin-toggleable">${escapeHtml(p.pinyin)}</p>
@@ -3053,6 +3393,7 @@
         <div class="news-paragraph-meaning meaning-toggleable">${escapeHtml(article.titleMeaning || '')}</div>
       </header>
       <section class="news-paragraphs">${paragraphsHtml}</section>
+      <div id="news-lookup-popover" class="news-lookup-popover hidden" role="dialog" aria-label="Tra nghĩa nhanh"></div>
       <section class="news-key-vocab-section">
         <h3 class="section-heading">Từ vựng trọng tâm</h3>
         <div class="news-vocab-chips">${keyVocabHtml}</div>
@@ -3061,7 +3402,30 @@
         <h3 class="section-heading">Câu hỏi đọc hiểu nhanh</h3>
         ${quizHtml}
       </section>
+      <section class="news-summary-box">
+        <h3 class="section-heading">✍️ Tự tóm tắt ý chính (1–2 câu)</h3>
+        <div class="muted-meta"><span id="news-read-timer">⏱ 00:00</span> · Thời gian đọc được ghi nhận khi bạn lưu tóm tắt.</div>
+        <textarea id="news-summary-input" class="essay-textarea" rows="3" placeholder="Tóm tắt nội dung bài đọc bằng tiếng Trung hoặc tiếng Việt...">${escapeHtml(state.readingHistory?.[article.id]?.summary || '')}</textarea>
+        <button type="button" id="btn-news-save-summary" class="btn btn-primary btn-sm">💾 Lưu tóm tắt &amp; ghi nhận bài đọc</button>
+      </section>
     `;
+    startNewsReadTimer(article.id);
+  }
+
+  let newsReadTimerId = null;
+  let newsReadStartedAt = 0;
+  let newsReadArticleId = null;
+
+  function startNewsReadTimer(articleId) {
+    if (newsReadTimerId) clearInterval(newsReadTimerId);
+    newsReadArticleId = articleId;
+    newsReadStartedAt = Date.now();
+    newsReadTimerId = setInterval(() => {
+      const el = $('news-read-timer');
+      if (!el || activeTab !== 'news') return;
+      const sec = Math.floor((Date.now() - newsReadStartedAt) / 1000);
+      el.textContent = `⏱ ${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    }, 1000);
   }
 
   function saveNewsVocabToFlashcard(kvIndex) {
@@ -4473,20 +4837,15 @@ Trả lời súc tích, dễ nhớ.`;
     if ($('input-proxy-url')) {
       $('input-proxy-url').value = apiConfig.proxyUrl || DEFAULT_PROXY_URL || '';
     }
-    if ($('input-gemini-key')) $('input-gemini-key').value = apiConfig.apiKey || '';
     if ($('select-gemini-model')) $('select-gemini-model').value = apiConfig.model || DEFAULT_GEMINI_MODEL;
     if ($('checkbox-use-grounding')) {
       $('checkbox-use-grounding').checked = Boolean(apiConfig.useGrounding);
     }
     if ($('api-test-status')) {
       const effectiveProxy = getEffectiveProxyUrl();
-      if (apiConfig.apiKey) {
-        $('api-test-status').textContent = `Đang dùng API Key cá nhân (${apiConfig.model}).`;
-      } else if (effectiveProxy) {
-        $('api-test-status').textContent = `Đang kết nối qua Cloudflare Proxy (${apiConfig.model}).`;
-      } else {
-        $('api-test-status').textContent = 'Chưa cấu hình Proxy URL hoặc API Key.';
-      }
+      $('api-test-status').textContent = effectiveProxy
+        ? `🔒 Đang kết nối an toàn qua Cloudflare Proxy (${apiConfig.model}). API Key được bảo vệ trên server.`
+        : 'Chưa cấu hình Proxy URL.';
       $('api-test-status').className = 'api-test-status';
     }
     modal.classList.remove('hidden');
@@ -4499,15 +4858,14 @@ Trả lời súc tích, dễ nhớ.`;
 
   async function testApiConnection() {
     const proxyUrl = ($('input-proxy-url')?.value || '').trim().replace(/\/+$/, '');
-    const key = ($('input-gemini-key')?.value || '').trim();
     const model = $('select-gemini-model')?.value || DEFAULT_GEMINI_MODEL;
     const useGrounding = Boolean($('checkbox-use-grounding')?.checked);
     const statusEl = $('api-test-status');
     const btn = $('btn-test-api');
 
-    if (!key && !proxyUrl && !DEFAULT_PROXY_URL) {
+    if (!proxyUrl && !DEFAULT_PROXY_URL) {
       if (statusEl) {
-        statusEl.textContent = 'Vui lòng nhập Cloudflare Worker Proxy URL hoặc Gemini API Key trước khi kiểm tra.';
+        statusEl.textContent = 'Vui lòng nhập Cloudflare Worker Proxy URL trước khi kiểm tra.';
         statusEl.className = 'api-test-status error';
       }
       return;
@@ -4515,9 +4873,7 @@ Trả lời súc tích, dễ nhớ.`;
 
     setButtonLoading(btn, true, '⏳ Đang kiểm tra...');
     if (statusEl) {
-      statusEl.textContent = key
-        ? 'Đang kết nối trực tiếp tới Gemini API...'
-        : 'Đang kết nối qua Cloudflare Worker Proxy...';
+      statusEl.textContent = 'Đang kết nối qua Cloudflare Worker Proxy...';
       statusEl.className = 'api-test-status';
     }
 
@@ -4525,13 +4881,12 @@ Trả lời súc tích, dễ nhớ.`;
       const res = await callGeminiJSON({
         prompt: 'Trả về JSON đúng dạng {"ok": true, "greeting": "你好"}',
         useGrounding,
-        overrideKey: key,
+        overrideKey: '',
         overrideModel: model,
         overrideProxy: proxyUrl || DEFAULT_PROXY_URL || '',
       });
       if (statusEl) {
-        const modeLabel = key ? model : `${model} · qua Proxy`;
-        statusEl.textContent = `✅ Kết nối thành công (${modeLabel})! Phản hồi: ${res.greeting || 'OK'}`;
+        statusEl.textContent = `✅ Kết nối thành công (${model} · qua Proxy)! Phản hồi: ${res.greeting || 'OK'}`;
         statusEl.className = 'api-test-status success';
       }
       showToast('Kết nối Gemini AI thành công!', 'success');
@@ -4555,6 +4910,7 @@ Trả lời súc tích, dễ nhớ.`;
     renderGrammarPanel();
     renderNewsPanel();
     renderMistakesNotebook();
+    renderMockScoreHistory();
     renderChatPanel();
     if (activeTab === 'writing') ensureWritingLoaded();
     PlatformUI?.renderAll();
@@ -4695,6 +5051,13 @@ Trả lời súc tích, dễ nhớ.`;
       }
     });
     $('btn-sync-progress-now')?.addEventListener('click', () => pushCloudProgress(false));
+    $('btn-user-export-json')?.addEventListener('click', exportPersonalData);
+    $('btn-user-import-json')?.addEventListener('click', () => $('input-user-import-json')?.click());
+    $('input-user-import-json')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) importPersonalData(file);
+      e.target.value = '';
+    });
     $('btn-toggle-change-pass')?.addEventListener('click', () => {
       $('panel-change-password')?.classList.toggle('hidden');
     });
@@ -4723,16 +5086,10 @@ Trả lời súc tích, dễ nhớ.`;
       if (e.target === $('modal-api')) closeApiModal();
     });
 
-    $('btn-toggle-key-vis')?.addEventListener('click', () => {
-      const input = $('input-gemini-key');
-      if (!input) return;
-      input.type = input.type === 'password' ? 'text' : 'password';
-    });
-
     $('btn-test-api')?.addEventListener('click', testApiConnection);
     $('btn-save-api')?.addEventListener('click', () => {
       apiConfig.proxyUrl = ($('input-proxy-url')?.value || '').trim().replace(/\/+$/, '');
-      apiConfig.apiKey = ($('input-gemini-key')?.value || '').trim();
+      apiConfig.apiKey = '';
       apiConfig.model = $('select-gemini-model')?.value || DEFAULT_GEMINI_MODEL;
       apiConfig.useGrounding = Boolean($('checkbox-use-grounding')?.checked);
       saveApiConfig();
@@ -4745,13 +5102,12 @@ Trả lời súc tích, dễ nhớ.`;
       apiConfig = { apiKey: '', proxyUrl: '', model: DEFAULT_GEMINI_MODEL, useGrounding: false };
       localStorage.removeItem(API_CONFIG_KEY);
       if ($('input-proxy-url')) $('input-proxy-url').value = DEFAULT_PROXY_URL || '';
-      if ($('input-gemini-key')) $('input-gemini-key').value = '';
       if ($('api-test-status')) {
-        $('api-test-status').textContent = 'Đã xóa cấu hình tùy chỉnh.';
+        $('api-test-status').textContent = 'Đã đặt lại cấu hình Proxy mặc định.';
         $('api-test-status').className = 'api-test-status';
       }
       renderHeaderControls();
-      showToast('Đã xóa API Key và Proxy URL khỏi trình duyệt.', 'info');
+      showToast('Đã đặt lại cấu hình Proxy mặc định.', 'info');
     });
 
     // Level Switcher
@@ -4800,6 +5156,7 @@ Trả lời súc tích, dễ nhớ.`;
     });
 
     // Flashcards
+    $('btn-add-custom-vocab')?.addEventListener('click', addCustomVocab);
     $('fc-mode-select')?.addEventListener('change', () => {
       fcIndex = 0;
       renderFlashcardView();
@@ -4924,7 +5281,8 @@ Trả lời súc tích, dễ nhớ.`;
       if (hwInstance) hwInstance.loopCharacterAnimation();
       else showToast('Chưa tải được Hanzi Writer.', 'error');
     });
-    $('btn-hw-quiz')?.addEventListener('click', startHwQuiz);
+    $('btn-hw-quiz')?.addEventListener('click', () => startHwQuiz(false));
+    $('btn-hw-memory-quiz')?.addEventListener('click', () => startHwQuiz(true));
     $('btn-hw-outline')?.addEventListener('click', () => {
       hwOutlineVisible = !hwOutlineVisible;
       if (hwInstance) {
@@ -4962,6 +5320,31 @@ Trả lời súc tích, dễ nhớ.`;
       const aiBtn = e.target.closest('[data-grammar-ai]');
       if (aiBtn) {
         handleAiGrammarExplain(aiBtn.dataset.grammarAi, aiBtn);
+        return;
+      }
+      const drillBtn = e.target.closest('[data-grammar-drill]');
+      if (drillBtn) {
+        const [gId, oStr] = drillBtn.dataset.grammarDrill.split(':');
+        const picked = Number(oStr);
+        const data = getLevelData(state.activeLevel);
+        const g = data.grammar.find((item) => item.id === gId);
+        const fb = $(`grammar-drill-fb-${gId}`);
+        if (!g?.drill || !fb) return;
+        const container = drillBtn.closest('.grammar-drill');
+        container?.querySelectorAll('.option-pill').forEach((b) => {
+          b.classList.remove('selected', 'is-correct', 'is-wrong');
+        });
+        const ok = picked === Number(g.drill.answerIndex);
+        drillBtn.classList.add('selected', ok ? 'is-correct' : 'is-wrong');
+        fb.textContent = ok
+          ? `✅ Chính xác! ${g.drill.explanation || ''}`
+          : `❌ Chưa đúng. ${g.drill.explanation || ''}`;
+        fb.className = `mistake-retry-feedback ${ok ? 'is-ok' : 'is-err'}`;
+        if (ok) {
+          recordStudyMetric({ quizzes: 1, minutes: 1 });
+          saveState();
+          PlatformUI?.renderAll();
+        }
       }
     });
 
@@ -5173,6 +5556,88 @@ Trả lời súc tích, dễ nhớ.`;
     });
 
     $('news-reader-content')?.addEventListener('click', (e) => {
+      const lookupWordEl = e.target.closest('[data-lookup-word]');
+      if (lookupWordEl) {
+        const word = lookupWordEl.dataset.lookupWord;
+        const data = getLevelData(state.activeLevel);
+        const article = data.news.find((n) => n.id === selectedNewsId);
+        const kv = (article?.keyVocab || []).find((k) => k.hanzi === word);
+        const vMatch = data.vocab.find((v) => v.hanzi === word);
+        const entry = kv || vMatch || { hanzi: word, pinyin: '', meaning: 'Từ vựng trong bài' };
+        const pop = $('news-lookup-popover');
+        if (pop) {
+          pop.classList.remove('hidden');
+          pop.innerHTML = `
+            <div class="lookup-pop-head">
+              <div>
+                <strong class="hanzi" lang="zh-CN">${escapeHtml(entry.hanzi)}</strong>
+                ${entry.pinyin ? ` <span class="muted-meta">${escapeHtml(entry.pinyin)}</span>` : ''}
+              </div>
+              <button type="button" class="btn-icon" data-lookup-close="1" aria-label="Đóng">✕</button>
+            </div>
+            <div class="lookup-pop-meaning">${escapeHtml(entry.meaning || '')}</div>
+            <div class="toolbar-group">
+              <button type="button" class="btn btn-outline btn-xs" data-speak="${escapeHtml(entry.hanzi)}">🔊 Nghe</button>
+              <button type="button" class="btn btn-jade-soft btn-xs" data-lookup-save="${escapeHtml(entry.hanzi)}">+ Lưu vào SRS</button>
+            </div>`;
+        }
+        return;
+      }
+      if (e.target.closest('[data-lookup-close]')) {
+        $('news-lookup-popover')?.classList.add('hidden');
+        return;
+      }
+      const lookupSaveBtn = e.target.closest('[data-lookup-save]');
+      if (lookupSaveBtn) {
+        const word = lookupSaveBtn.dataset.lookupSave;
+        const data = getLevelData(state.activeLevel);
+        const article = data.news.find((n) => n.id === selectedNewsId);
+        const kvIdx = (article?.keyVocab || []).findIndex((k) => k.hanzi === word);
+        if (kvIdx >= 0) {
+          saveNewsVocabToFlashcard(kvIdx);
+        } else {
+          const existing = data.vocab.find((v) => v.hanzi === word);
+          if (existing) {
+            state.srs[existing.id] = {
+              ...(state.srs[existing.id] || {}),
+              level: 'vague',
+              intervalDays: 0,
+              nextReview: Date.now(),
+              lastRated: Date.now(),
+            };
+            saveState();
+            renderDashboard();
+            renderFlashcardView();
+            showToast(`Đã đưa "${word}" vào hàng chờ ôn SRS!`, 'success');
+          }
+        }
+        return;
+      }
+      if (e.target.closest('#btn-news-save-summary')) {
+        const data = getLevelData(state.activeLevel);
+        const article = data.news.find((n) => n.id === selectedNewsId);
+        if (!article) return;
+        const summary = ($('news-summary-input')?.value || '').trim();
+        const readSec = newsReadStartedAt ? Math.max(5, Math.round((Date.now() - newsReadStartedAt) / 1000)) : 30;
+        if (!state.readingHistory || typeof state.readingHistory !== 'object') state.readingHistory = {};
+        state.readingHistory[article.id] = {
+          summary,
+          readSec,
+          completedAt: Date.now(),
+        };
+        recordStudyMetric({ reading: 1, minutes: Math.max(1, Math.round(readSec / 60)) });
+        saveState();
+        bgSyncUserApi('/user/sessions', 'POST', {
+          skill: 'reading',
+          level: state.activeLevel,
+          durationSec: readSec,
+          itemsCount: 1,
+          accuracy: 1,
+        });
+        PlatformUI?.renderAll();
+        showToast('Đã lưu tóm tắt và ghi nhận hoàn thành bài đọc!', 'success');
+        return;
+      }
       const speakBtn = e.target.closest('[data-speak]');
       if (speakBtn) {
         speakChinese(speakBtn.dataset.speak, newsSpeed);
@@ -5482,10 +5947,13 @@ Trả lời súc tích, dễ nhớ.`;
       getAdminToken: () => adminSession?.token || '',
       escapeHtml: (s) => escapeHtml(s),
       recordStudyMetric: (delta) => recordStudyMetric(delta),
+      recordMistake: (entry) => recordMistakeEntry(entry),
+      reloadCms: () => loadPublishedCmsContent(),
     });
     renderAll();
     switchTab('dashboard');
     showMockView('lobby');
+    loadPublishedCmsContent();
     verifyStoredAdminSession();
     verifyStoredUserSession();
     initInstallAssistant();
