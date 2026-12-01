@@ -4221,7 +4221,7 @@ const HSK_EXTRA_VOCAB = {
   }
 
   function loadApiConfig() {
-    const base = { apiKey: '', proxyUrl: '', model: DEFAULT_GEMINI_MODEL, useGrounding: true };
+    const base = { apiKey: '', proxyUrl: '', model: DEFAULT_GEMINI_MODEL, useGrounding: false };
     try {
       const raw = localStorage.getItem(API_CONFIG_KEY);
       if (!raw) return base;
@@ -4239,7 +4239,7 @@ const HSK_EXTRA_VOCAB = {
         proxyUrl: typeof parsed.proxyUrl === 'string' ? parsed.proxyUrl.trim() : '',
         model,
         useGrounding:
-          typeof parsed.useGrounding === 'boolean' ? parsed.useGrounding : true,
+          typeof parsed.useGrounding === 'boolean' ? parsed.useGrounding : false,
       };
     } catch (e) {
       return base;
@@ -7721,7 +7721,7 @@ Trả về JSON đúng cấu trúc:
       lastRes = res;
       lastRaw = rawText;
 
-      if (res.ok || res.status !== 503) {
+      if (res.ok || (res.status !== 503 && res.status !== 429 && res.status !== 404)) {
         return { ok: res.ok, status: res.status, rawText };
       }
     }
@@ -7750,13 +7750,15 @@ Trả về JSON đúng cấu trúc:
 
     let res = await postGemini(attemptPayload, overrideKey, overrideModel, overrideProxy);
 
-    // Automatic fallback retry WITHOUT tools if Grounding + JSON causes 400/404/unsupported
+    // Automatic fallback retry WITHOUT tools if Grounding + JSON causes 429/403/400/404/unsupported
     if (
       !res.ok &&
       useGrounding &&
-      (res.status === 400 ||
+      (res.status === 429 ||
+        res.status === 403 ||
+        res.status === 400 ||
         res.status === 404 ||
-        /tool|grounding|google_search|unsupported/i.test(res.rawText))
+        /tool|grounding|google_search|unsupported|quota/i.test(res.rawText))
     ) {
       res = await postGemini(basePayload, overrideKey, overrideModel, overrideProxy);
     }
@@ -8479,7 +8481,7 @@ Trả lời súc tích, dễ nhớ.`;
     });
 
     $('btn-clear-api')?.addEventListener('click', () => {
-      apiConfig = { apiKey: '', proxyUrl: '', model: DEFAULT_GEMINI_MODEL, useGrounding: true };
+      apiConfig = { apiKey: '', proxyUrl: '', model: DEFAULT_GEMINI_MODEL, useGrounding: false };
       localStorage.removeItem(API_CONFIG_KEY);
       if ($('input-proxy-url')) $('input-proxy-url').value = DEFAULT_PROXY_URL || '';
       if ($('input-gemini-key')) $('input-gemini-key').value = '';
