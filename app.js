@@ -3696,6 +3696,8 @@ const HSK_EXTRA_VOCAB = {
   const STATE_KEY = 'hsk_hub_state_v1';
   const API_CONFIG_KEY = 'hsk_hub_api_config_v1';
   const ADMIN_SESSION_KEY = 'hsk_hub_admin_session_v1';
+  const USER_SESSION_KEY = 'hsk_hub_user_session_v1';
+  const AUTH_GUEST_DISMISSED_KEY = 'hsk_auth_guest_dismissed_v1';
   const DEFAULT_PROXY_URL = 'https://hsk-gemini-proxy.ngcthnh-trn1628.workers.dev';
   const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
   const FALLBACK_GEMINI_MODELS = [
@@ -3718,6 +3720,9 @@ const HSK_EXTRA_VOCAB = {
   // --------------------------------------------------------------------------
   // Runtime State & Ephemeral UI State
   // --------------------------------------------------------------------------
+  let userSession = loadUserSession();
+  let cloudSyncTimerId = null;
+  let lastCloudSyncAt = null;
   let state = loadState();
   let apiConfig = loadApiConfig();
   let adminSession = loadAdminSession();
@@ -4145,54 +4150,70 @@ const HSK_EXTRA_VOCAB = {
     };
   }
 
-  function loadState() {
+  function getActiveStateKey() {
+    if (userSession?.user?.username && userSession.user.role !== 'admin') {
+      return `hsk_hub_state_user_${userSession.user.username}`;
+    }
+    return STATE_KEY;
+  }
+
+  function normalizeStateObject(parsed) {
+    const base = getDefaultState();
+    if (!parsed || typeof parsed !== 'object') return base;
+    return {
+      ...base,
+      ...parsed,
+      activeLevel: [1, 2, 3, 4, 5, 6].includes(Number(parsed.activeLevel))
+        ? Number(parsed.activeLevel)
+        : 1,
+      activeTopic: typeof parsed.activeTopic === 'string' ? parsed.activeTopic : 'all',
+      hidePinyin: Boolean(parsed.hidePinyin),
+      hideMeaning: Boolean(parsed.hideMeaning),
+      streak:
+        parsed.streak && typeof parsed.streak === 'object'
+          ? {
+              count: Number(parsed.streak.count) || 0,
+              lastStudyDate: parsed.streak.lastStudyDate || null,
+            }
+          : base.streak,
+      srs: parsed.srs && typeof parsed.srs === 'object' ? parsed.srs : {},
+      masteredGrammar:
+        parsed.masteredGrammar && typeof parsed.masteredGrammar === 'object'
+          ? parsed.masteredGrammar
+          : {},
+      mockScores:
+        parsed.mockScores && typeof parsed.mockScores === 'object' ? parsed.mockScores : {},
+      mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : [],
+      customContent:
+        parsed.customContent && typeof parsed.customContent === 'object'
+          ? parsed.customContent
+          : {},
+      chatSessions:
+        parsed.chatSessions && typeof parsed.chatSessions === 'object'
+          ? parsed.chatSessions
+          : {},
+    };
+  }
+
+  function loadState(keyOverride) {
     const base = getDefaultState();
     try {
-      const raw = localStorage.getItem(STATE_KEY);
+      const storageKey = keyOverride || getActiveStateKey();
+      const raw = localStorage.getItem(storageKey);
       if (!raw) return base;
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return base;
-      return {
-        ...base,
-        ...parsed,
-        activeLevel: [1, 2, 3, 4, 5, 6].includes(Number(parsed.activeLevel))
-          ? Number(parsed.activeLevel)
-          : 1,
-        activeTopic: typeof parsed.activeTopic === 'string' ? parsed.activeTopic : 'all',
-        hidePinyin: Boolean(parsed.hidePinyin),
-        hideMeaning: Boolean(parsed.hideMeaning),
-        streak:
-          parsed.streak && typeof parsed.streak === 'object'
-            ? {
-                count: Number(parsed.streak.count) || 0,
-                lastStudyDate: parsed.streak.lastStudyDate || null,
-              }
-            : base.streak,
-        srs: parsed.srs && typeof parsed.srs === 'object' ? parsed.srs : {},
-        masteredGrammar:
-          parsed.masteredGrammar && typeof parsed.masteredGrammar === 'object'
-            ? parsed.masteredGrammar
-            : {},
-        mockScores:
-          parsed.mockScores && typeof parsed.mockScores === 'object' ? parsed.mockScores : {},
-        mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : [],
-        customContent:
-          parsed.customContent && typeof parsed.customContent === 'object'
-            ? parsed.customContent
-            : {},
-        chatSessions:
-          parsed.chatSessions && typeof parsed.chatSessions === 'object'
-            ? parsed.chatSessions
-            : {},
-      };
+      return normalizeStateObject(parsed);
     } catch (e) {
       return base;
     }
   }
 
-  function saveState() {
+  function saveState(skipCloudSync = false) {
     try {
-      localStorage.setItem(STATE_KEY, JSON.stringify(state));
+      localStorage.setItem(getActiveStateKey(), JSON.stringify(state));
+      if (!skipCloudSync && userSession?.token && userSession?.user?.role !== 'admin') {
+        scheduleCloudProgressSync();
+      }
     } catch (e) {
       showToast('Không thể lưu dữ liệu vào trình duyệt (bộ nhớ đầy).', 'error');
     }
@@ -4404,6 +4425,497 @@ const HSK_EXTRA_VOCAB = {
     closeApiModal();
     applyRoleUI();
     showToast('Đã đăng xuất về chế độ User.', 'info');
+  }
+
+  // --------------------------------------------------------------------------
+  // User Account Registration, Login, Change Password & Cloud Progress Sync
+  // --------------------------------------------------------------------------
+  function loadUserSession() {
+    try {
+      const raw = localStorage.getItem(USER_SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.token !== 'string' || !parsed.token || !parsed.user?.username) {
+        return null;
+      }
+      if (Number(parsed.expiresAt) <= Date.now()) {
+        localStorage.removeItem(USER_SESSION_KEY);
+        return null;
+      }
+      return {
+        token: parsed.token,
+        expiresAt: Number(parsed.expiresAt),
+        user: parsed.user,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveUserSession(sessionObj) {
+    userSession = sessionObj;
+    try {
+      localStorage.setItem(USER_SESSION_KEY, JSON.stringify(sessionObj));
+      localStorage.setItem(AUTH_GUEST_DISMISSED_KEY, '1');
+    } catch (_) {}
+  }
+
+  function clearUserSession() {
+    if (cloudSyncTimerId) {
+      clearTimeout(cloudSyncTimerId);
+      cloudSyncTimerId = null;
+    }
+    userSession = null;
+    lastCloudSyncAt = null;
+    try {
+      localStorage.removeItem(USER_SESSION_KEY);
+    } catch (_) {}
+  }
+
+  function isUserLoggedIn() {
+    return Boolean(userSession?.token && userSession?.user?.username && userSession.user.role !== 'admin');
+  }
+
+  function updateSyncStatusLabel(text) {
+    const el = $('account-sync-status');
+    if (el) el.textContent = text;
+  }
+
+  function applyAuthUI() {
+    const loggedIn = isUserLoggedIn();
+    const btn = $('btn-user-auth');
+    if (btn) {
+      btn.classList.toggle('is-logged-in', loggedIn);
+      if (loggedIn) {
+        const label = userSession.user.displayName || userSession.user.username;
+        btn.textContent = `👤 ${label}`;
+        btn.title = `Tài khoản: @${userSession.user.username} (bấm để xem hoặc đồng bộ)`;
+      } else {
+        btn.textContent = '👤 Đăng nhập / Đăng ký';
+        btn.title = 'Đăng nhập hoặc đăng ký tài khoản để đồng bộ tiến độ học';
+      }
+    }
+
+    const formsBox = $('user-auth-forms');
+    const profileBox = $('user-account-profile');
+    if (formsBox && profileBox) {
+      formsBox.classList.toggle('hidden', loggedIn);
+      profileBox.classList.toggle('hidden', !loggedIn);
+    }
+
+    const titleEl = $('modal-user-auth-title');
+    if (titleEl) {
+      titleEl.textContent = loggedIn ? 'Tài khoản của bạn' : 'Tài khoản học tập';
+    }
+
+    if (loggedIn) {
+      const display = userSession.user.displayName || userSession.user.username;
+      if ($('account-avatar-letter')) {
+        $('account-avatar-letter').textContent = display.trim().charAt(0).toUpperCase() || 'U';
+      }
+      if ($('account-profile-name')) {
+        $('account-profile-name').textContent = display;
+      }
+      if ($('account-profile-username')) {
+        $('account-profile-username').textContent = `@${userSession.user.username}`;
+      }
+      if (lastCloudSyncAt) {
+        const timeStr = new Date(lastCloudSyncAt).toLocaleTimeString('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        updateSyncStatusLabel(`☁️ Đã đồng bộ lúc ${timeStr}`);
+      } else {
+        updateSyncStatusLabel('☁️ Sẵn sàng đồng bộ tiến độ học');
+      }
+    }
+  }
+
+  function switchAuthTab(tab = 'login') {
+    const isRegister = tab === 'register';
+    $('tab-auth-login')?.classList.toggle('active', !isRegister);
+    $('tab-auth-register')?.classList.toggle('active', isRegister);
+    $('tab-auth-login')?.setAttribute('aria-selected', String(!isRegister));
+    $('tab-auth-register')?.setAttribute('aria-selected', String(isRegister));
+    $('panel-auth-login')?.classList.toggle('hidden', isRegister);
+    $('panel-auth-register')?.classList.toggle('hidden', !isRegister);
+    if ($('user-auth-status')) {
+      $('user-auth-status').textContent = '';
+      $('user-auth-status').className = 'api-test-status';
+    }
+    setTimeout(() => {
+      if (isRegister) {
+        $('input-reg-displayname')?.focus();
+      } else {
+        $('input-login-username')?.focus();
+      }
+    }, 30);
+  }
+
+  function openUserAuthModal(defaultTab = 'login') {
+    const modal = $('modal-user-auth');
+    if (!modal) return;
+    if ($('user-auth-status')) {
+      $('user-auth-status').textContent = '';
+      $('user-auth-status').className = 'api-test-status';
+    }
+    if ($('change-pass-status')) {
+      $('change-pass-status').textContent = '';
+      $('change-pass-status').className = 'api-test-status';
+    }
+    $('panel-change-password')?.classList.add('hidden');
+    applyAuthUI();
+    modal.classList.remove('hidden');
+    if (!isUserLoggedIn()) {
+      switchAuthTab(defaultTab);
+    }
+  }
+
+  function closeUserAuthModal() {
+    const modal = $('modal-user-auth');
+    if (modal) modal.classList.add('hidden');
+  }
+
+  function scheduleCloudProgressSync() {
+    if (!isUserLoggedIn()) return;
+    if (cloudSyncTimerId) clearTimeout(cloudSyncTimerId);
+    cloudSyncTimerId = setTimeout(() => {
+      cloudSyncTimerId = null;
+      pushCloudProgress(true);
+    }, 1800);
+  }
+
+  async function pushCloudProgress(silent = false) {
+    if (!isUserLoggedIn()) return false;
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl) return false;
+    updateSyncStatusLabel('☁️ Đang lưu lên đám mây...');
+    try {
+      const res = await fetch(`${proxyUrl}/user/progress`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userSession.token}`,
+        },
+        body: JSON.stringify({ state }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error?.message || 'Không thể đồng bộ tiến độ.');
+      }
+      lastCloudSyncAt = data.updatedAt || Date.now();
+      const timeStr = new Date(lastCloudSyncAt).toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      updateSyncStatusLabel(`☁️ Đã đồng bộ lúc ${timeStr}`);
+      if (!silent) showToast('Đã đồng bộ tiến độ học lên đám mây!', 'success');
+      return true;
+    } catch (err) {
+      updateSyncStatusLabel('⚠️ Chưa đồng bộ được (sẽ thử lại sau)');
+      if (!silent) showToast(`Đồng bộ thất bại: ${err.message}`, 'error');
+      return false;
+    }
+  }
+
+  async function pullCloudProgress(opts = {}) {
+    if (!isUserLoggedIn()) return false;
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl) return false;
+    updateSyncStatusLabel('☁️ Đang tải tiến độ từ đám mây...');
+    try {
+      const res = await fetch(`${proxyUrl}/user/progress`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${userSession.token}` },
+      });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => ({}));
+      if (!data?.ok) return false;
+
+      if (data.state && typeof data.state === 'object') {
+        state = normalizeStateObject(data.state);
+        saveState(true);
+        lastCloudSyncAt = data.updatedAt || Date.now();
+        applyAuthUI();
+        renderAll();
+        return true;
+      }
+      if (opts.uploadLocalIfCloudEmpty) {
+        await pushCloudProgress(true);
+      } else {
+        updateSyncStatusLabel('☁️ Tài khoản mới (chưa có dữ liệu cũ)');
+      }
+      return true;
+    } catch (_) {
+      updateSyncStatusLabel('⚠️ Không thể kết nối đồng bộ');
+      return false;
+    }
+  }
+
+  async function verifyStoredUserSession() {
+    if (!isUserLoggedIn()) {
+      applyAuthUI();
+      return;
+    }
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl) {
+      applyAuthUI();
+      return;
+    }
+    try {
+      const res = await fetch(`${proxyUrl}/auth/me`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${userSession.token}` },
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.ok && data?.user?.username) {
+          saveUserSession({
+            token: userSession.token,
+            expiresAt: data.expiresAt || userSession.expiresAt,
+            user: data.user,
+          });
+          applyAuthUI();
+          pullCloudProgress({ uploadLocalIfCloudEmpty: true });
+          return;
+        }
+      }
+      if (res.status === 401) {
+        clearUserSession();
+        state = loadState();
+        applyAuthUI();
+        renderAll();
+      }
+    } catch (_) {
+      applyAuthUI();
+    }
+  }
+
+  async function handleUserLogin() {
+    const username = ($('input-login-username')?.value || '').trim().toLowerCase();
+    const password = $('input-login-password')?.value || '';
+    const statusEl = $('user-auth-status');
+    const btn = $('btn-user-login-submit');
+    const proxyUrl = getEffectiveProxyUrl();
+
+    if (!username || !password) {
+      if (statusEl) {
+        statusEl.textContent = 'Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.';
+        statusEl.className = 'api-test-status error';
+      }
+      return;
+    }
+    if (!proxyUrl) {
+      if (statusEl) {
+        statusEl.textContent = 'Chưa có máy chủ xác thực Cloudflare Worker.';
+        statusEl.className = 'api-test-status error';
+      }
+      return;
+    }
+
+    setButtonLoading(btn, true, '⏳ Đang đăng nhập...');
+    if (statusEl) {
+      statusEl.textContent = 'Đang xác thực với máy chủ...';
+      statusEl.className = 'api-test-status';
+    }
+
+    try {
+      const res = await fetch(`${proxyUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data?.token) {
+        throw new Error(data?.error?.message || 'Đăng nhập thất bại.');
+      }
+
+      try {
+        localStorage.setItem(AUTH_GUEST_DISMISSED_KEY, '1');
+      } catch (_) {}
+
+      if (data.role === 'admin') {
+        saveAdminSession({ token: data.token, expiresAt: data.expiresAt });
+        currentRole = 'admin';
+        applyRoleUI();
+        closeUserAuthModal();
+        showToast('Đã đăng nhập chế độ Admin!', 'success');
+        return;
+      }
+
+      saveUserSession({
+        token: data.token,
+        expiresAt: data.expiresAt,
+        user: data.user,
+      });
+      state = loadState();
+      applyAuthUI();
+      renderAll();
+      await pullCloudProgress({ uploadLocalIfCloudEmpty: false });
+      closeUserAuthModal();
+      showToast(`Chào mừng ${data.user?.displayName || username} quay trở lại!`, 'success');
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `❌ ${err.message}`;
+        statusEl.className = 'api-test-status error';
+      }
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  async function handleUserRegister() {
+    const displayName = ($('input-reg-displayname')?.value || '').trim();
+    const username = ($('input-reg-username')?.value || '').trim().toLowerCase();
+    const password = $('input-reg-password')?.value || '';
+    const confirm = $('input-reg-confirm')?.value || '';
+    const statusEl = $('user-auth-status');
+    const btn = $('btn-user-register-submit');
+    const proxyUrl = getEffectiveProxyUrl();
+
+    const setErr = (msg) => {
+      if (statusEl) {
+        statusEl.textContent = msg;
+        statusEl.className = 'api-test-status error';
+      }
+    };
+
+    if (!/^[a-z0-9_]{3,24}$/.test(username)) {
+      setErr('Tên đăng nhập dài 3–24 ký tự, chỉ gồm chữ thường a-z, số 0-9 hoặc dấu _.');
+      return;
+    }
+    if (password.length < 6 || password.length > 128) {
+      setErr('Mật khẩu phải có từ 6 đến 128 ký tự.');
+      return;
+    }
+    if (password !== confirm) {
+      setErr('Mật khẩu nhập lại không khớp.');
+      return;
+    }
+    if (!proxyUrl) {
+      setErr('Chưa có máy chủ xác thực Cloudflare Worker.');
+      return;
+    }
+
+    setButtonLoading(btn, true, '⏳ Đang tạo tài khoản...');
+    if (statusEl) {
+      statusEl.textContent = 'Đang đăng ký tài khoản...';
+      statusEl.className = 'api-test-status';
+    }
+
+    try {
+      const res = await fetch(`${proxyUrl}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username,
+          displayName: displayName || username,
+          password,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data?.token) {
+        throw new Error(data?.error?.message || 'Đăng ký thất bại.');
+      }
+
+      // Giữ lại tiến độ học hiện có của chế độ Khách đưa sang tài khoản mới tạo
+      saveUserSession({
+        token: data.token,
+        expiresAt: data.expiresAt,
+        user: data.user,
+      });
+      saveState(true);
+      await pushCloudProgress(true);
+      applyAuthUI();
+      renderAll();
+      closeUserAuthModal();
+      showToast(`Tạo tài khoản thành công! Chào ${data.user?.displayName || username}.`, 'success');
+    } catch (err) {
+      setErr(`❌ ${err.message}`);
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  async function handleUserLogout() {
+    if (cloudSyncTimerId) {
+      clearTimeout(cloudSyncTimerId);
+      cloudSyncTimerId = null;
+      await pushCloudProgress(true);
+    }
+    clearUserSession();
+    state = loadState();
+    applyAuthUI();
+    renderAll();
+    closeUserAuthModal();
+    showToast('Đã đăng xuất tài khoản.', 'info');
+  }
+
+  async function handleChangePassword() {
+    const currentPassword = $('input-cur-pass')?.value || '';
+    const newPassword = $('input-new-pass')?.value || '';
+    const confirmPassword = $('input-new-pass-confirm')?.value || '';
+    const statusEl = $('change-pass-status');
+    const btn = $('btn-change-pass-submit');
+    const proxyUrl = getEffectiveProxyUrl();
+
+    const setErr = (msg) => {
+      if (statusEl) {
+        statusEl.textContent = msg;
+        statusEl.className = 'api-test-status error';
+      }
+    };
+
+    if (!isUserLoggedIn()) {
+      setErr('Vui lòng đăng nhập tài khoản học viên trước.');
+      return;
+    }
+    if (!currentPassword) {
+      setErr('Vui lòng nhập mật khẩu hiện tại.');
+      return;
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      setErr('Mật khẩu mới phải có từ 6 đến 128 ký tự.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErr('Xác nhận mật khẩu mới không khớp.');
+      return;
+    }
+
+    setButtonLoading(btn, true, '⏳ Đang lưu...');
+    if (statusEl) {
+      statusEl.textContent = 'Đang cập nhật mật khẩu...';
+      statusEl.className = 'api-test-status';
+    }
+
+    try {
+      const res = await fetch(`${proxyUrl}/auth/change-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userSession.token}`,
+        },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error?.message || 'Đổi mật khẩu thất bại.');
+      }
+
+      if ($('input-cur-pass')) $('input-cur-pass').value = '';
+      if ($('input-new-pass')) $('input-new-pass').value = '';
+      if ($('input-new-pass-confirm')) $('input-new-pass-confirm').value = '';
+      if (statusEl) {
+        statusEl.textContent = '✅ Đã đổi mật khẩu thành công!';
+        statusEl.className = 'api-test-status success';
+      }
+      showToast('Đã đổi mật khẩu thành công!', 'success');
+    } catch (err) {
+      setErr(`❌ ${err.message}`);
+    } finally {
+      setButtonLoading(btn, false);
+    }
   }
 
   function getEffectiveStreakCount() {
@@ -7469,6 +7981,56 @@ Trả lời súc tích, dễ nhớ.`;
     $('btn-admin-open-api')?.addEventListener('click', openApiModal);
     $('btn-admin-logout')?.addEventListener('click', logoutAdmin);
 
+    $('btn-user-auth')?.addEventListener('click', () => openUserAuthModal('login'));
+    $('btn-close-user-auth-modal')?.addEventListener('click', closeUserAuthModal);
+    $('modal-user-auth')?.addEventListener('click', (e) => {
+      if (e.target === $('modal-user-auth')) closeUserAuthModal();
+    });
+    $('tab-auth-login')?.addEventListener('click', () => switchAuthTab('login'));
+    $('tab-auth-register')?.addEventListener('click', () => switchAuthTab('register'));
+    $('btn-toggle-login-pass')?.addEventListener('click', () => {
+      const input = $('input-login-password');
+      const toggle = $('btn-toggle-login-pass');
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      if (toggle) toggle.textContent = show ? 'Ẩn' : 'Hiện';
+    });
+    $('btn-toggle-reg-pass')?.addEventListener('click', () => {
+      const input = $('input-reg-password');
+      const toggle = $('btn-toggle-reg-pass');
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      if (toggle) toggle.textContent = show ? 'Ẩn' : 'Hiện';
+    });
+    $('btn-user-login-submit')?.addEventListener('click', handleUserLogin);
+    $('input-login-password')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleUserLogin();
+      }
+    });
+    $('btn-user-register-submit')?.addEventListener('click', handleUserRegister);
+    $('input-reg-confirm')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleUserRegister();
+      }
+    });
+    $('btn-continue-guest')?.addEventListener('click', () => {
+      try {
+        localStorage.setItem(AUTH_GUEST_DISMISSED_KEY, '1');
+      } catch (_) {}
+      closeUserAuthModal();
+    });
+    $('btn-sync-progress-now')?.addEventListener('click', () => pushCloudProgress(false));
+    $('btn-toggle-change-pass')?.addEventListener('click', () => {
+      $('panel-change-password')?.classList.toggle('hidden');
+    });
+    $('btn-change-pass-submit')?.addEventListener('click', handleChangePassword);
+    $('btn-user-logout')?.addEventListener('click', handleUserLogout);
+
     $('btn-role-auth')?.addEventListener('click', () => {
       if (isAdmin()) {
         logoutAdmin();
@@ -8219,12 +8781,21 @@ Trả lời súc tích, dễ nhớ.`;
   // --------------------------------------------------------------------------
   function init() {
     applyRoleUI();
+    applyAuthUI();
     bindEvents();
     renderAll();
     switchTab('flashcards');
     showMockView('lobby');
     verifyStoredAdminSession();
+    verifyStoredUserSession();
     initInstallAssistant();
+    let guestDismissed = false;
+    try {
+      guestDismissed = localStorage.getItem(AUTH_GUEST_DISMISSED_KEY) === '1';
+    } catch (_) {}
+    if (!userSession && !adminSession && !guestDismissed) {
+      openUserAuthModal('login');
+    }
   }
 
   if (document.readyState === 'loading') {
