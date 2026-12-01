@@ -7,6 +7,8 @@
 
   const Core = globalThis.HSKCore;
   const AudioSvc = globalThis.HSKAudio;
+  const PlatformUI = globalThis.HSKPlatformUI || null;
+  const AiSvc = globalThis.HSKAiService || null;
   if (!Core || !AudioSvc) {
     throw new Error('Thiếu module lõi (HSKCore / HSKAudio). Vui lòng tải lại trang.');
   }
@@ -53,7 +55,9 @@
   let currentRole = 'user';
   let adminScopeActive = false; // true khi đang chạy tác vụ chỉ dành cho Admin
 
-  let activeTab = 'flashcards';
+  let activeTab = 'dashboard';
+  let activeSkillTab = 'listening';
+  let activeMistakeFilter = 'all';
   let fcSpeed = 1.0;
   let fcDeck = [];
   let fcIndex = 0;
@@ -1527,6 +1531,26 @@
     return 0;
   }
 
+  function bgSyncUserApi(path, method, body) {
+    if (!isUserLoggedIn() || isAdmin()) return;
+    const proxyUrl = getEffectiveProxyUrl();
+    if (!proxyUrl || !userSession?.token) return;
+    fetch(`${proxyUrl}${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userSession.token}`,
+      },
+      body: JSON.stringify(body || {}),
+    }).catch(() => {});
+  }
+
+  function recordStudyMetric(delta = {}) {
+    const today = getLocalDateStr();
+    state.studyLog = Core.recordStudyLogEntry(state.studyLog, today, delta);
+    recordStudyAction();
+  }
+
   function recordStudyAction() {
     const today = getLocalDateStr();
     const yesterday = getYesterdayDateStr();
@@ -1846,34 +1870,77 @@
     }
   }
 
+  const SKILL_SUBTABS = ['listening', 'chat', 'news', 'writinglab', 'writing', 'grammar'];
+
   function switchTab(tab) {
     if (activeTab === 'chat' && tab !== 'chat') {
       stopChatMic();
       stopChatReflexTimer();
       stopSpeaking();
     }
-    activeTab = tab;
+
+    let resolvedPanel = tab;
+    let mainGroup = tab;
+    if (tab === 'skills') {
+      mainGroup = 'skills';
+      resolvedPanel = activeSkillTab || 'listening';
+    } else if (SKILL_SUBTABS.includes(tab)) {
+      mainGroup = 'skills';
+      activeSkillTab = tab;
+      resolvedPanel = tab;
+    }
+
+    activeTab = resolvedPanel;
     const tabsEl = $('main-tabs');
     if (tabsEl) {
       tabsEl.querySelectorAll('[data-tab]').forEach((btn) => {
-        const isMatch = btn.dataset.tab === tab;
+        const isMatch = btn.dataset.tab === mainGroup;
         btn.classList.toggle('active', isMatch);
         btn.setAttribute('aria-selected', String(isMatch));
       });
     }
-    const panels = ['flashcards', 'writing', 'grammar', 'mocktest', 'news', 'chat'];
+
+    const subnav = $('skills-subnav');
+    if (subnav) {
+      subnav.classList.toggle('hidden', mainGroup !== 'skills');
+      subnav.querySelectorAll('[data-skill-tab]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.skillTab === resolvedPanel);
+      });
+    }
+
+    const panels = [
+      'dashboard',
+      'learn',
+      'flashcards',
+      'listening',
+      'chat',
+      'news',
+      'writinglab',
+      'writing',
+      'grammar',
+      'mocktest',
+      'analytics',
+    ];
     panels.forEach((p) => {
       const panel = $(`panel-${p}`);
       if (!panel) return;
-      const show = p === tab;
+      const show = p === resolvedPanel;
       panel.classList.toggle('active', show);
       panel.classList.toggle('hidden', !show);
     });
 
-    if (tab === 'writing') {
+    if (resolvedPanel === 'writing') {
       ensureWritingLoaded();
-    } else if (tab === 'chat') {
+    } else if (resolvedPanel === 'chat') {
       renderChatPanel();
+    } else if (
+      resolvedPanel === 'dashboard' ||
+      resolvedPanel === 'learn' ||
+      resolvedPanel === 'listening' ||
+      resolvedPanel === 'writinglab' ||
+      resolvedPanel === 'analytics'
+    ) {
+      PlatformUI?.renderAll();
     }
   }
 
@@ -1957,13 +2024,32 @@
       if ($('fc-back-example-meaning')) $('fc-back-example-meaning').textContent = '';
       if ($('fc-back-radical')) $('fc-back-radical').textContent = '';
     } else {
+      const facet = $('fc-facet-select')?.value || 'meaning';
       const srsInfo = getSrsStatusInfo(current.id);
       if ($('fc-srs-badge')) {
         $('fc-srs-badge').textContent = srsInfo.label;
         $('fc-srs-badge').className = `srs-badge ${srsInfo.cls}`;
       }
-      if ($('fc-front-hanzi')) $('fc-front-hanzi').textContent = current.hanzi || '';
-      if ($('fc-front-pinyin')) $('fc-front-pinyin').textContent = current.pinyin || '';
+      if ($('fc-front-hanzi')) {
+        if (facet === 'listening') {
+          $('fc-front-hanzi').textContent = '🎧 Nghe & Nhớ chữ';
+        } else if (facet === 'usage') {
+          $('fc-front-hanzi').textContent = current.example || current.hanzi || '';
+        } else {
+          $('fc-front-hanzi').textContent = current.hanzi || '';
+        }
+      }
+      if ($('fc-front-pinyin')) {
+        if (facet === 'listening') {
+          $('fc-front-pinyin').textContent = 'Bấm 🔊 để nghe rồi tự nhớ Hán tự & nghĩa';
+        } else if (facet === 'reading') {
+          $('fc-front-pinyin').textContent = 'Tự đọc Pinyin trước khi lật thẻ';
+        } else if (facet === 'usage') {
+          $('fc-front-pinyin').textContent = current.examplePinyin || current.pinyin || '';
+        } else {
+          $('fc-front-pinyin').textContent = current.pinyin || '';
+        }
+      }
 
       if ($('fc-back-hanzi')) $('fc-back-hanzi').textContent = current.hanzi || '';
       if ($('fc-back-pinyin')) $('fc-back-pinyin').textContent = current.pinyin || '';
@@ -2034,8 +2120,9 @@
       showToast('Không có thẻ hiện tại để đánh giá.', 'info');
       return;
     }
+    const facet = $('fc-facet-select')?.value || 'meaning';
     const prev = state.srs[current.id];
-    const nextRec = Core.computeSrsRating(prev, rating);
+    const nextRec = Core.computeSrsRating(prev, rating, Date.now(), facet);
     state.srs[current.id] = nextRec;
 
     let msg = '';
@@ -2047,8 +2134,14 @@
       msg = `Tuyệt vời! "${current.hanzi}" đã thuộc (ôn lại sau ${nextRec.intervalDays} ngày).`;
     }
 
-    recordStudyAction();
+    recordStudyMetric({ cards: 1, minutes: 0.5 });
     saveState();
+    bgSyncUserApi('/user/srs-review', 'POST', {
+      vocabId: current.id,
+      facet,
+      rating,
+      intervalDays: nextRec.intervalDays,
+    });
     showToast(msg, rating === 'mastered' ? 'success' : 'info');
 
     const mode = $('fc-mode-select')?.value || 'due';
@@ -2057,6 +2150,7 @@
     }
     renderDashboard();
     renderFlashcardView();
+    PlatformUI?.renderAll();
   }
 
   // --------------------------------------------------------------------------
@@ -2654,6 +2748,7 @@
           userAnswer: evalRes.userDisplay,
           wrongAt: new Date().toISOString(),
         };
+        mistakeEntry.category = Core.classifyMistake(mistakeEntry);
         if (state.deletedMistakeIds && typeof state.deletedMistakeIds === 'object') {
           delete state.deletedMistakeIds[q.id];
         }
@@ -2663,6 +2758,15 @@
         } else {
           state.mistakes.unshift(mistakeEntry);
         }
+        bgSyncUserApi('/user/mistakes', 'POST', {
+          id: mistakeEntry.id,
+          category: mistakeEntry.category,
+          skill: mistakeEntry.skill,
+          level: mistakeEntry.level,
+          prompt: mistakeEntry.prompt,
+          correctAnswer: evalRes.correctDisplay,
+          userAnswer: evalRes.userDisplay,
+        });
       }
       reviewItems.push({ q, evalRes });
     });
@@ -2676,9 +2780,17 @@
       skill: exam.skill,
     });
 
-    recordStudyAction();
+    recordStudyMetric({ quizzes: 1, minutes: 5 });
     saveState();
+    bgSyncUserApi('/user/sessions', 'POST', {
+      skill: exam.skill || 'mock',
+      level: exam.level,
+      durationSec: 300,
+      itemsCount: total,
+      accuracy: total ? score / total : 0,
+    });
     renderDashboard();
+    PlatformUI?.renderAll();
     renderExamResults(exam.level, score, total, reviewItems);
     showMockView('results');
     showToast(`Đã nộp bài: ${score}/${total} câu đúng!`, score >= Math.ceil(total * 0.6) ? 'success' : 'info');
@@ -2748,6 +2860,28 @@
   }
 
   function renderMistakesNotebook() {
+    const filterEl = $('mistake-category-filters');
+    const catLabels = {
+      all: 'Tất cả',
+      vocab: 'Từ vựng',
+      grammar: 'Ngữ pháp',
+      listening: 'Nghe',
+      reading: 'Đọc',
+      writing: 'Viết',
+      confusable: 'Từ dễ nhầm',
+    };
+    if (filterEl) {
+      filterEl.innerHTML = Object.entries(catLabels)
+        .map(([cat, lbl]) => {
+          const cnt =
+            cat === 'all'
+              ? state.mistakes.length
+              : state.mistakes.filter((m) => Core.classifyMistake(m) === cat).length;
+          return `<button type="button" class="topic-chip ${activeMistakeFilter === cat ? 'active' : ''}" data-mistake-cat="${cat}">${lbl} (${cnt})</button>`;
+        })
+        .join('');
+    }
+
     const listEl = $('mistakes-list');
     if (!listEl) return;
     if (!state.mistakes.length) {
@@ -2755,8 +2889,17 @@
       return;
     }
 
-    listEl.innerHTML = state.mistakes
-      .map((m, idx) => {
+    const entries = state.mistakes
+      .map((m, idx) => ({ m, idx, cat: Core.classifyMistake(m) }))
+      .filter((entry) => activeMistakeFilter === 'all' || entry.cat === activeMistakeFilter);
+
+    if (!entries.length) {
+      listEl.innerHTML = `<div class="empty-state">Không có lỗi sai nào trong nhóm "${escapeHtml(catLabels[activeMistakeFilter] || activeMistakeFilter)}".</div>`;
+      return;
+    }
+
+    listEl.innerHTML = entries
+      .map(({ m, idx, cat }) => {
         let retryHtml = '';
         if (m.subType === 'word_order' && Array.isArray(m.words)) {
           retryHtml = `
@@ -2788,7 +2931,7 @@
         return `
           <article class="mistake-card" data-mistake-id="${escapeHtml(m.id)}">
             <div class="question-meta-row">
-              <span class="pill-badge">HSK ${escapeHtml(m.level)} • ${skillBadgeLabel(m.skill, m.subType)}</span>
+              <span class="pill-badge">HSK ${escapeHtml(m.level)} • ${skillBadgeLabel(m.skill, m.subType)} • ${escapeHtml(catLabels[cat] || cat)}</span>
               <button type="button" class="btn btn-outline btn-xs" data-mistake-remove="${escapeHtml(m.id)}">✅ Đã khắc phục (Xóa)</button>
             </div>
             ${m.audioText ? `<div class="mistake-audio">🎧 ${escapeHtml(m.audioText)} <button type="button" class="btn-icon" data-speak="${escapeHtml(m.audioText)}">🔊</button></div>` : ''}
@@ -3803,7 +3946,7 @@ Trả về JSON đúng cấu trúc:
     return clean;
   }
 
-  async function postGemini(payload, overrideKey, overrideModel, overrideProxy) {
+  async function postGemini(payload, overrideKey, overrideModel, overrideProxy, feature = 'general') {
     const key = (overrideKey !== undefined ? overrideKey : apiConfig.apiKey || '').trim();
     const proxyUrl = getEffectiveProxyUrl(overrideProxy);
     const model = overrideModel || apiConfig.model || DEFAULT_GEMINI_MODEL;
@@ -3815,6 +3958,7 @@ Trả về JSON đúng cấu trúc:
     const useDirectKey = Boolean(key);
     const headers = { 'Content-Type': 'application/json' };
     if (!useDirectKey) {
+      headers['X-AI-Feature'] = String(feature || 'general');
       if (isAdmin() && adminSession && adminSession.token) {
         headers.Authorization = `Bearer ${adminSession.token}`;
         if (adminScopeActive) headers['X-Admin-Scope'] = '1';
@@ -3859,6 +4003,7 @@ Trả về JSON đúng cấu trúc:
     overrideKey,
     overrideModel,
     overrideProxy,
+    feature = 'general',
   }) {
     const basePayload = {
       contents: [{ parts: [{ text: prompt }] }],
@@ -3872,7 +4017,7 @@ Trả về JSON đúng cấu trúc:
       ? { ...basePayload, tools: [{ google_search: {} }] }
       : basePayload;
 
-    let res = await postGemini(attemptPayload, overrideKey, overrideModel, overrideProxy);
+    let res = await postGemini(attemptPayload, overrideKey, overrideModel, overrideProxy, feature);
 
     // Automatic fallback retry WITHOUT tools if Grounding + JSON causes 429/403/400/404/unsupported
     if (
@@ -3884,7 +4029,7 @@ Trả về JSON đúng cấu trúc:
         res.status === 404 ||
         /tool|grounding|google_search|unsupported|quota/i.test(res.rawText))
     ) {
-      res = await postGemini(basePayload, overrideKey, overrideModel, overrideProxy);
+      res = await postGemini(basePayload, overrideKey, overrideModel, overrideProxy, feature);
     }
 
     if (!res.ok) {
@@ -3898,15 +4043,19 @@ Trả về JSON đúng cấu trúc:
       throw new Error('Phản hồi từ Gemini không phải JSON hợp lệ.');
     }
 
-    const text = stripMarkdownFences(extractGeminiText(respJson));
-    if (!text) {
+    const rawAiText = extractGeminiText(respJson);
+    if (!rawAiText.trim()) {
       throw new Error('Gemini không trả về nội dung (có thể bị bộ lọc an toàn chặn).');
     }
 
+    if (AiSvc && typeof AiSvc.extractJsonFromText === 'function') {
+      return AiSvc.extractJsonFromText(rawAiText);
+    }
+
+    const text = stripMarkdownFences(rawAiText);
     try {
       return JSON.parse(text);
     } catch (_) {
-      // Fallback: try extracting first JSON object or array
       const objMatch = text.match(/\{[\s\S]*\}/);
       const arrMatch = text.match(/\[[\s\S]*\]/);
       const candidate = objMatch ? objMatch[0] : arrMatch ? arrMatch[0] : null;
@@ -4408,6 +4557,7 @@ Trả lời súc tích, dễ nhớ.`;
     renderMistakesNotebook();
     renderChatPanel();
     if (activeTab === 'writing') ensureWritingLoaded();
+    PlatformUI?.renderAll();
   }
 
   function bindEvents() {
@@ -4562,6 +4712,10 @@ Trả lời súc tích, dễ nhớ.`;
       closeUserAuthModal();
       closeApiModal();
       closeAdminUsersModal();
+      PlatformUI?.closePlacementModal?.();
+      PlatformUI?.closeUnitModal?.();
+      PlatformUI?.closeNotificationsModal?.();
+      PlatformUI?.closeAdminConsoleModal?.();
     });
 
     $('btn-close-api-modal')?.addEventListener('click', closeApiModal);
@@ -4633,17 +4787,25 @@ Trả lời súc tích, dễ nhớ.`;
 
     $('btn-update-hsk-live')?.addEventListener('click', handleUpdateHskLive);
 
-    // Main Tabs
+    // Main Tabs & Skills Subnav
     $('main-tabs')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-tab]');
       if (!btn) return;
       switchTab(btn.dataset.tab);
+    });
+    $('skills-subnav')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-skill-tab]');
+      if (!btn) return;
+      switchTab(btn.dataset.skillTab);
     });
 
     // Flashcards
     $('fc-mode-select')?.addEventListener('change', () => {
       fcIndex = 0;
       renderFlashcardView();
+    });
+    $('fc-facet-select')?.addEventListener('change', () => {
+      renderFlashcardView(false);
     });
     $('fc-search')?.addEventListener('input', () => {
       fcIndex = 0;
@@ -4809,6 +4971,12 @@ Trả lời súc tích, dễ nhớ.`;
     $('btn-open-mistakes')?.addEventListener('click', () => {
       renderMistakesNotebook();
       showMockView('mistakes');
+    });
+    $('mistake-category-filters')?.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-mistake-cat]');
+      if (!chip) return;
+      activeMistakeFilter = chip.dataset.mistakeCat || 'all';
+      renderMistakesNotebook();
     });
     $('btn-mistakes-back')?.addEventListener('click', () => showMockView('lobby'));
     $('btn-back-lobby')?.addEventListener('click', () => showMockView('lobby'));
@@ -5296,8 +5464,27 @@ Trả lời súc tích, dễ nhớ.`;
     applyRoleUI();
     applyAuthUI();
     bindEvents();
+    PlatformUI?.init({
+      getState: () => state,
+      saveState: (skip) => saveState(skip),
+      getLevelData: (lvl) => getLevelData(lvl),
+      renderAll: () => renderAll(),
+      renderDashboard: () => renderDashboard(),
+      switchTab: (tab) => switchTab(tab),
+      speakChinese: (txt, rate) => speakChinese(txt, rate),
+      stopSpeaking: () => stopSpeaking(),
+      callGeminiJSON: (opts) => callGeminiJSON(opts),
+      callGeminiText: (prompt) => callGeminiText(prompt),
+      showToast: (msg, type) => showToast(msg, type),
+      getEffectiveProxyUrl: () => getEffectiveProxyUrl(),
+      getAuthToken: () => userSession?.token || '',
+      isAdmin: () => isAdmin(),
+      getAdminToken: () => adminSession?.token || '',
+      escapeHtml: (s) => escapeHtml(s),
+      recordStudyMetric: (delta) => recordStudyMetric(delta),
+    });
     renderAll();
-    switchTab('flashcards');
+    switchTab('dashboard');
     showMockView('lobby');
     verifyStoredAdminSession();
     verifyStoredUserSession();

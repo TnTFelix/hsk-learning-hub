@@ -1,12 +1,15 @@
 /* Service Worker for HSK Learning & Practice Hub (Network-First for latest PC/mobile updates) */
-const CACHE_NAME = 'hsk-hub-shell-v9';
+const CACHE_NAME = 'hsk-hub-shell-v10';
 const CORE_ASSETS = [
   './',
   './index.html',
   './style.css',
   './data/hsk-data.js',
   './core/srs-engine.js',
+  './core/curriculum-engine.js',
   './services/audio-service.js',
+  './services/ai-service.js',
+  './modules/platform-ui.js',
   './app.js',
   './manifest.webmanifest',
   './icons/icon-192.png',

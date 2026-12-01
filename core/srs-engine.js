@@ -1,5 +1,5 @@
 /* ==========================================================================
-   HSK Learning & Practice Hub — Core SRS, State Normalization & Sync Merge
+   HSK Learning & Practice Hub — Core SRS, State Normalization & Analytics
    Pure zero-build UMD module (Browser globalThis.HSKCore + Node CommonJS)
    ========================================================================== */
 
@@ -15,6 +15,8 @@
   'use strict';
 
   const DAY_MS = 86400000;
+  const SRS_FACETS = ['meaning', 'reading', 'listening', 'usage'];
+  const MISTAKE_CATEGORIES = ['vocab', 'grammar', 'listening', 'reading', 'writing', 'confusable'];
 
   function resolveLegacyIdMap(legacyIdMap) {
     if (legacyIdMap && typeof legacyIdMap === 'object') return legacyIdMap;
@@ -24,6 +26,26 @@
     return {};
   }
 
+  function formatDateKey(nowMs = Date.now()) {
+    const d = new Date(nowMs);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function getDefaultProfile() {
+    return {
+      targetLevel: 3,
+      dailyGoalMinutes: 20,
+      dailyGoalCards: 20,
+      weeklyGoalDays: 5,
+      learningFocus: 'balanced',
+      onboardingCompleted: false,
+      updatedAt: 0,
+    };
+  }
+
   function getDefaultState() {
     return {
       activeLevel: 1,
@@ -31,6 +53,11 @@
       hidePinyin: false,
       hideMeaning: false,
       streak: { count: 0, lastStudyDate: null },
+      profile: getDefaultProfile(),
+      placementHistory: [],
+      completedLessons: {},
+      studyLog: {},
+      notifications: { readIds: {}, dismissedIds: {} },
       srs: {},
       masteredGrammar: {},
       mockScores: {},
@@ -40,6 +67,47 @@
       chatSessions: {},
       updatedAt: 0,
     };
+  }
+
+  function normalizeProfile(raw) {
+    const base = getDefaultProfile();
+    if (!raw || typeof raw !== 'object') return base;
+    return {
+      targetLevel: [1, 2, 3, 4, 5, 6].includes(Number(raw.targetLevel))
+        ? Number(raw.targetLevel)
+        : base.targetLevel,
+      dailyGoalMinutes: Math.min(180, Math.max(5, Number(raw.dailyGoalMinutes) || base.dailyGoalMinutes)),
+      dailyGoalCards: Math.min(200, Math.max(5, Number(raw.dailyGoalCards) || base.dailyGoalCards)),
+      weeklyGoalDays: Math.min(7, Math.max(1, Number(raw.weeklyGoalDays) || base.weeklyGoalDays)),
+      learningFocus: ['balanced', 'vocab', 'listening', 'reading', 'writing', 'exam'].includes(
+        raw.learningFocus
+      )
+        ? raw.learningFocus
+        : base.learningFocus,
+      onboardingCompleted: Boolean(raw.onboardingCompleted),
+      updatedAt: Number(raw.updatedAt) || 0,
+    };
+  }
+
+  function normalizeStudyLog(rawLog) {
+    if (!rawLog || typeof rawLog !== 'object' || Array.isArray(rawLog)) return {};
+    const entries = Object.entries(rawLog)
+      .filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && v && typeof v === 'object')
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .slice(0, 90);
+    const out = {};
+    entries.forEach(([k, v]) => {
+      out[k] = {
+        minutes: Math.max(0, Number(v.minutes) || 0),
+        cards: Math.max(0, Number(v.cards) || 0),
+        quizzes: Math.max(0, Number(v.quizzes) || 0),
+        listening: Math.max(0, Number(v.listening) || 0),
+        reading: Math.max(0, Number(v.reading) || 0),
+        writing: Math.max(0, Number(v.writing) || 0),
+        speaking: Math.max(0, Number(v.speaking) || 0),
+      };
+    });
+    return out;
   }
 
   function normalizeDeletedMistakes(rawMap) {
@@ -66,9 +134,31 @@
     return out;
   }
 
+  function classifyMistake(m) {
+    if (!m || typeof m !== 'object') return 'vocab';
+    if (MISTAKE_CATEGORIES.includes(m.category)) return m.category;
+    const skill = String(m.skill || '').toLowerCase();
+    const subType = String(m.subType || '').toLowerCase();
+    const prompt = String(m.prompt || '').toLowerCase();
+    if (skill === 'listening' || subType.includes('listening')) return 'listening';
+    if (skill === 'writing' || subType.includes('word_order') || subType.includes('essay')) return 'writing';
+    if (/phân biệt|dễ nhầm|khác nhau/.test(prompt)) return 'confusable';
+    if (skill === 'grammar' || /ngữ pháp|cấu trúc|điền/.test(prompt)) return 'grammar';
+    if (skill === 'reading' || subType.includes('reading')) return 'reading';
+    return 'vocab';
+  }
+
   function normalizeStateObject(parsed, legacyIdMap) {
     const base = getDefaultState();
     if (!parsed || typeof parsed !== 'object') return base;
+    const rawMistakes = Array.isArray(parsed.mistakes) ? parsed.mistakes : [];
+    const normalizedMistakes = rawMistakes
+      .filter((m) => m && typeof m === 'object')
+      .map((m) => ({
+        ...m,
+        category: classifyMistake(m),
+      }));
+
     return {
       ...base,
       ...parsed,
@@ -85,6 +175,28 @@
               lastStudyDate: parsed.streak.lastStudyDate || null,
             }
           : base.streak,
+      profile: normalizeProfile(parsed.profile),
+      placementHistory: Array.isArray(parsed.placementHistory)
+        ? parsed.placementHistory.slice(0, 20)
+        : [],
+      completedLessons:
+        parsed.completedLessons && typeof parsed.completedLessons === 'object' && !Array.isArray(parsed.completedLessons)
+          ? parsed.completedLessons
+          : {},
+      studyLog: normalizeStudyLog(parsed.studyLog),
+      notifications:
+        parsed.notifications && typeof parsed.notifications === 'object'
+          ? {
+              readIds:
+                parsed.notifications.readIds && typeof parsed.notifications.readIds === 'object'
+                  ? parsed.notifications.readIds
+                  : {},
+              dismissedIds:
+                parsed.notifications.dismissedIds && typeof parsed.notifications.dismissedIds === 'object'
+                  ? parsed.notifications.dismissedIds
+                  : {},
+            }
+          : base.notifications,
       srs: migrateSrsRecords(parsed.srs, legacyIdMap),
       masteredGrammar:
         parsed.masteredGrammar && typeof parsed.masteredGrammar === 'object'
@@ -92,7 +204,7 @@
           : {},
       mockScores:
         parsed.mockScores && typeof parsed.mockScores === 'object' ? parsed.mockScores : {},
-      mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : [],
+      mistakes: normalizedMistakes,
       deletedMistakeIds: normalizeDeletedMistakes(parsed.deletedMistakeIds),
       customContent:
         parsed.customContent && typeof parsed.customContent === 'object'
@@ -115,6 +227,9 @@
     }
     if (Array.isArray(st.mistakes) && st.mistakes.length > 0) return true;
     if (st.streak && Number(st.streak.count) > 0) return true;
+    if (st.completedLessons && Object.keys(st.completedLessons).length > 0) return true;
+    if (Array.isArray(st.placementHistory) && st.placementHistory.length > 0) return true;
+    if (st.profile && st.profile.onboardingCompleted) return true;
     if (st.customContent && typeof st.customContent === 'object') {
       const hasCustom = Object.values(st.customContent).some(
         (b) =>
@@ -164,7 +279,71 @@
     out.hideMeaning = preferRemoteUi ? remote.hideMeaning : local.hideMeaning;
     out.updatedAt = Math.max(local.updatedAt, remote.updatedAt);
 
-    // Streak: giữ ngày mới hơn, cùng ngày lấy count cao hơn
+    // Profile
+    const lProfTs = Number(local.profile?.updatedAt) || 0;
+    const rProfTs = Number(remote.profile?.updatedAt) || 0;
+    const chosenProfile = rProfTs > lProfTs ? remote.profile : preferRemoteUi && rProfTs === lProfTs ? remote.profile : local.profile;
+    out.profile = {
+      ...chosenProfile,
+      onboardingCompleted: Boolean(local.profile?.onboardingCompleted || remote.profile?.onboardingCompleted),
+      updatedAt: Math.max(lProfTs, rProfTs),
+    };
+
+    // Placement history
+    const plMap = new Map();
+    [...local.placementHistory, ...remote.placementHistory].forEach((p) => {
+      if (!p || typeof p !== 'object') return;
+      const sig = `${p.createdAt || ''}|${p.score ?? ''}|${p.recommendedLevel ?? ''}`;
+      if (!plMap.has(sig)) plMap.set(sig, p);
+    });
+    out.placementHistory = Array.from(plMap.values())
+      .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+      .slice(0, 20);
+
+    // Completed lessons (union keeping latest completedAt)
+    [local.completedLessons, remote.completedLessons].forEach((src) => {
+      Object.entries(src || {}).forEach(([k, v]) => {
+        if (!v) return;
+        const prev = out.completedLessons[k];
+        const vTs = typeof v === 'object' ? Number(v.completedAt) || 0 : 1;
+        const pTs = prev && typeof prev === 'object' ? Number(prev.completedAt) || 0 : prev ? 1 : -1;
+        if (!prev || vTs >= pTs) {
+          out.completedLessons[k] = typeof v === 'object' ? v : { completedAt: vTs, score: 1, total: 1 };
+        }
+      });
+    });
+
+    // Study log (per day take max per metric to avoid double-counting or loss)
+    const logKeys = new Set([
+      ...Object.keys(local.studyLog || {}),
+      ...Object.keys(remote.studyLog || {}),
+    ]);
+    const mergedLog = {};
+    logKeys.forEach((day) => {
+      const l = local.studyLog?.[day] || {};
+      const r = remote.studyLog?.[day] || {};
+      mergedLog[day] = {
+        minutes: Math.max(Number(l.minutes) || 0, Number(r.minutes) || 0),
+        cards: Math.max(Number(l.cards) || 0, Number(r.cards) || 0),
+        quizzes: Math.max(Number(l.quizzes) || 0, Number(r.quizzes) || 0),
+        listening: Math.max(Number(l.listening) || 0, Number(r.listening) || 0),
+        reading: Math.max(Number(l.reading) || 0, Number(r.reading) || 0),
+        writing: Math.max(Number(l.writing) || 0, Number(r.writing) || 0),
+        speaking: Math.max(Number(l.speaking) || 0, Number(r.speaking) || 0),
+      };
+    });
+    out.studyLog = normalizeStudyLog(mergedLog);
+
+    // Notifications read/dismissed union
+    out.notifications = {
+      readIds: { ...(local.notifications?.readIds || {}), ...(remote.notifications?.readIds || {}) },
+      dismissedIds: {
+        ...(local.notifications?.dismissedIds || {}),
+        ...(remote.notifications?.dismissedIds || {}),
+      },
+    };
+
+    // Streak
     const lDate = local.streak?.lastStudyDate || '';
     const rDate = remote.streak?.lastStudyDate || '';
     const lCount = Number(local.streak?.count) || 0;
@@ -180,7 +359,7 @@
       };
     }
 
-    // SRS: hợp nhất và giữ bản có lastRated mới nhất
+    // SRS
     [local.srs, remote.srs].forEach((src) => {
       Object.entries(src || {}).forEach(([k, v]) => {
         if (!v || typeof v !== 'object') return;
@@ -191,14 +370,14 @@
       });
     });
 
-    // Ngữ pháp đã nắm
+    // Grammar
     [local.masteredGrammar, remote.masteredGrammar].forEach((src) => {
       Object.entries(src || {}).forEach(([k, v]) => {
         if (v) out.masteredGrammar[k] = true;
       });
     });
 
-    // Điểm thi thử theo cấp độ
+    // Mock scores
     [1, 2, 3, 4, 5, 6].forEach((lvl) => {
       const key = String(lvl);
       const combined = [
@@ -220,7 +399,7 @@
       out.mockScores[key] = deduped;
     });
 
-    // Lịch sử xóa lỗi sai (tombstones)
+    // Mistake tombstones
     const delMap = { ...(local.deletedMistakeIds || {}) };
     Object.entries(remote.deletedMistakeIds || {}).forEach(([k, ts]) => {
       const n = Number(ts) || 0;
@@ -228,7 +407,7 @@
     });
     out.deletedMistakeIds = normalizeDeletedMistakes(delMap);
 
-    // Sổ lỗi sai (giữ bản mới hơn, tôn trọng tombstone xóa nếu xóa sau wrongAt)
+    // Mistakes
     const mistakeMap = new Map();
     [...local.mistakes, ...remote.mistakes].forEach((m) => {
       if (!m || !m.id) return;
@@ -238,14 +417,14 @@
       const prev = mistakeMap.get(m.id);
       const prevTs = prev ? Date.parse(prev.wrongAt || '') || 0 : -1;
       if (!prev || wrongTs >= prevTs) {
-        mistakeMap.set(m.id, m);
+        mistakeMap.set(m.id, { ...m, category: classifyMistake(m) });
       }
     });
     out.mistakes = Array.from(mistakeMap.values()).sort(
       (a, b) => (Date.parse(b.wrongAt || '') || 0) - (Date.parse(a.wrongAt || '') || 0)
     );
 
-    // Custom content (HSK 1-6)
+    // Custom content
     [1, 2, 3, 4, 5, 6].forEach((lvl) => {
       const key = String(lvl);
       const lBucket = local.customContent[key] || local.customContent[lvl];
@@ -268,7 +447,7 @@
       out.customContent[key] = target;
     });
 
-    // Chat sessions (giữ phiên mới hơn hoặc nhiều tin nhắn hơn)
+    // Chat sessions
     [1, 2, 3, 4, 5, 6].forEach((lvl) => {
       const key = String(lvl);
       const lc = local.chatSessions[key] || local.chatSessions[lvl];
@@ -323,25 +502,44 @@
     return clean;
   }
 
-  function computeSrsRating(prevRec, rating, nowMs = Date.now()) {
+  function computeSrsRating(prevRec, rating, nowMs = Date.now(), facet = 'meaning') {
+    const safeFacet = SRS_FACETS.includes(facet) ? facet : 'meaning';
     const prevInterval = prevRec ? Number(prevRec.intervalDays) || 0 : 0;
     const prevLapses = prevRec ? Number(prevRec.lapses) || 0 : 0;
+    const prevEase = prevRec ? Number(prevRec.easeFactor) || 2.5 : 2.5;
+    const prevReviews = prevRec ? Number(prevRec.reviewsCount) || 0 : 0;
+    const prevFacets =
+      prevRec && prevRec.facets && typeof prevRec.facets === 'object' ? { ...prevRec.facets } : {};
 
     let level = 'mastered';
     let intervalDays = 3;
     let lapses = prevLapses;
+    let easeFactor = prevEase;
+    let stage = 'reviewing';
 
     if (rating === 'forgot') {
       level = 'forgot';
       intervalDays = 0.007; // ~10 minutes
       lapses = prevLapses + 1;
+      easeFactor = Math.max(1.3, Number((prevEase - 0.2).toFixed(2)));
+      stage = 'hard';
     } else if (rating === 'vague') {
       level = 'vague';
       intervalDays = prevInterval >= 1 ? Math.max(1, Math.round(prevInterval * 1.5)) : 1;
+      easeFactor = Math.max(1.3, Number((prevEase - 0.05).toFixed(2)));
+      stage = 'learning';
     } else {
       level = 'mastered';
       intervalDays = prevInterval >= 1 ? Math.max(3, Math.round(prevInterval * 2.5)) : 3;
+      easeFactor = Math.min(2.8, Number((prevEase + 0.1).toFixed(2)));
+      stage = intervalDays >= 7 ? 'mastered' : 'reviewing';
     }
+
+    prevFacets[safeFacet] = {
+      rating,
+      lastRated: nowMs,
+      count: (Number(prevFacets[safeFacet]?.count) || 0) + 1,
+    };
 
     return {
       level,
@@ -349,19 +547,279 @@
       nextReview: nowMs + intervalDays * DAY_MS,
       lapses,
       lastRated: nowMs,
+      easeFactor,
+      reviewsCount: prevReviews + 1,
+      stage,
+      lastFacet: safeFacet,
+      facets: prevFacets,
     };
+  }
+
+  function recordStudyLogEntry(studyLog, dateKey, delta = {}) {
+    const key = /^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))
+      ? String(dateKey)
+      : formatDateKey(Date.now());
+    const base = normalizeStudyLog(studyLog);
+    const cur = base[key] || {
+      minutes: 0,
+      cards: 0,
+      quizzes: 0,
+      listening: 0,
+      reading: 0,
+      writing: 0,
+      speaking: 0,
+    };
+    base[key] = {
+      minutes: cur.minutes + Math.max(0, Number(delta.minutes) || 0),
+      cards: cur.cards + Math.max(0, Number(delta.cards) || 0),
+      quizzes: cur.quizzes + Math.max(0, Number(delta.quizzes) || 0),
+      listening: cur.listening + Math.max(0, Number(delta.listening) || 0),
+      reading: cur.reading + Math.max(0, Number(delta.reading) || 0),
+      writing: cur.writing + Math.max(0, Number(delta.writing) || 0),
+      speaking: cur.speaking + Math.max(0, Number(delta.speaking) || 0),
+    };
+    return normalizeStudyLog(base);
+  }
+
+  function computeDailyPlan(state, levelData, nowMs = Date.now()) {
+    const st = normalizeStateObject(state);
+    const profile = st.profile || getDefaultProfile();
+    const todayKey = formatDateKey(nowMs);
+    const todayLog = st.studyLog?.[todayKey] || { minutes: 0, cards: 0, quizzes: 0 };
+    const vocabList = Array.isArray(levelData?.vocab) ? levelData.vocab : [];
+    const srsMap = st.srs || {};
+
+    let dueCount = 0;
+    let masteredCount = 0;
+    vocabList.forEach((v) => {
+      const rec = srsMap[v.id];
+      if (rec && rec.level === 'mastered') masteredCount += 1;
+      if (!rec || (Number(rec.nextReview) || 0) <= nowMs) dueCount += 1;
+    });
+
+    // Weekly active days in the last 7 days
+    let activeDays7d = 0;
+    const daysSeries = [];
+    for (let i = 6; i >= 0; i -= 1) {
+      const dKey = formatDateKey(nowMs - i * DAY_MS);
+      const entry = st.studyLog?.[dKey] || { minutes: 0, cards: 0, quizzes: 0 };
+      const activity = (entry.cards || 0) + (entry.quizzes || 0) * 5 + (entry.listening || 0) + (entry.writing || 0) + (entry.reading || 0) + (entry.speaking || 0);
+      if (activity > 0 || (entry.minutes || 0) > 0) activeDays7d += 1;
+      daysSeries.push({ dateKey: dKey, minutes: entry.minutes || 0, cards: entry.cards || 0, activity });
+    }
+
+    const cardsGoal = profile.dailyGoalCards || 20;
+    const minutesGoal = profile.dailyGoalMinutes || 20;
+    const cardsPct = Math.min(100, Math.round(((todayLog.cards || 0) / cardsGoal) * 100));
+    const minutesPct = Math.min(100, Math.round(((todayLog.minutes || 0) / minutesGoal) * 100));
+
+    let primaryRecommendation = {
+      actionTab: 'flashcards',
+      title: `Ôn ${Math.min(cardsGoal, dueCount || cardsGoal)} thẻ SRS đến hạn`,
+      reason: `${dueCount} từ ở HSK ${st.activeLevel} đang chờ ôn lại để giữ trí nhớ dài hạn.`,
+      ctaLabel: 'Bắt đầu ôn ngay',
+    };
+    if (!profile.onboardingCompleted) {
+      primaryRecommendation = {
+        actionTab: 'placement',
+        title: 'Đánh giá nhanh trình độ HSK 1–6',
+        reason: 'Làm bài kiểm tra 12 câu để hệ thống xếp đúng cấp độ và mục tiêu học.',
+        ctaLabel: 'Kiểm tra đầu vào',
+      };
+    } else if (st.mistakes.length >= 5) {
+      primaryRecommendation = {
+        actionTab: 'mocktest-mistakes',
+        title: `Xử lý ${st.mistakes.length} câu trong Sổ tay lỗi sai`,
+        reason: 'Ôn lại lỗi sai thực tế giúp tăng điểm thi thử nhanh nhất.',
+        ctaLabel: 'Mở sổ lỗi sai',
+      };
+    } else if (dueCount === 0) {
+      primaryRecommendation = {
+        actionTab: 'learn',
+        title: `Học tiếp Lộ trình HSK ${st.activeLevel}`,
+        reason: 'Bạn đã hoàn thành thẻ SRS đến hạn! Hãy mở bài mới trong Lộ trình.',
+        ctaLabel: 'Vào Lộ trình học',
+      };
+    }
+
+    return {
+      todayKey,
+      todayCards: todayLog.cards || 0,
+      todayMinutes: Number((todayLog.minutes || 0).toFixed(1)),
+      cardsGoal,
+      minutesGoal,
+      cardsPct,
+      minutesPct,
+      dueCount,
+      masteredCount,
+      totalVocab: vocabList.length,
+      weeklyGoalDays: profile.weeklyGoalDays || 5,
+      activeDays7d,
+      daysSeries,
+      primaryRecommendation,
+    };
+  }
+
+  function computeSkillAnalytics(state, allData, nowMs = Date.now()) {
+    const st = normalizeStateObject(state);
+    const activeLvl = st.activeLevel || 1;
+    const dataMap = allData || (root && root.HSK_DEFAULT_DATA) || {};
+    const curLevelData = dataMap[activeLvl] || { vocab: [], grammar: [] };
+
+    const levelProgress = [1, 2, 3, 4, 5, 6].map((lvl) => {
+      const bucket = dataMap[lvl] || { vocab: [], grammar: [] };
+      const vTotal = Array.isArray(bucket.vocab) ? bucket.vocab.length : 0;
+      const gTotal = Array.isArray(bucket.grammar) ? bucket.grammar.length : 0;
+      const vMastered = vTotal ? bucket.vocab.filter((v) => st.srs?.[v.id]?.level === 'mastered').length : 0;
+      const gMastered = gTotal ? bucket.grammar.filter((g) => Boolean(st.masteredGrammar?.[g.id])).length : 0;
+      const pct = vTotal + gTotal ? Math.round(((vMastered + gMastered) / (vTotal + gTotal)) * 100) : 0;
+      return { level: lvl, vMastered, vTotal, gMastered, gTotal, pct };
+    });
+
+    const curSummary = levelProgress.find((x) => x.level === activeLvl) || { vMastered: 0, vTotal: 0, gMastered: 0, gTotal: 0 };
+    const vocabPct = curSummary.vTotal ? (curSummary.vMastered / curSummary.vTotal) * 100 : 0;
+    const grammarPct = curSummary.gTotal ? (curSummary.gMastered / curSummary.gTotal) * 100 : 0;
+
+    // Aggregate 30d activity from studyLog
+    let listenActs = 0;
+    let readActs = 0;
+    let writeActs = 0;
+    let speakActs = 0;
+    Object.values(st.studyLog || {}).forEach((entry) => {
+      listenActs += Number(entry.listening) || 0;
+      readActs += Number(entry.reading) || 0;
+      writeActs += Number(entry.writing) || 0;
+      speakActs += Number(entry.speaking) || 0;
+    });
+
+    // Factor in mock scores + chat messages
+    const mockArr = Array.isArray(st.mockScores?.[String(activeLvl)]) ? st.mockScores[String(activeLvl)] : [];
+    const avgMockPct = mockArr.length
+      ? mockArr.reduce((acc, m) => acc + ((Number(m.score) || 0) / Math.max(1, Number(m.total) || 1)) * 100, 0) / mockArr.length
+      : 0;
+    const chatCount = Array.isArray(st.chatSessions?.[String(activeLvl)]?.messages)
+      ? st.chatSessions[String(activeLvl)].messages.filter((m) => m.role === 'user').length
+      : 0;
+
+    const listening = Math.min(100, Math.round(vocabPct * 0.35 + Math.min(40, listenActs * 8) + avgMockPct * 0.25));
+    const reading = Math.min(100, Math.round(vocabPct * 0.4 + grammarPct * 0.3 + Math.min(30, readActs * 10)));
+    const writing = Math.min(100, Math.round(grammarPct * 0.45 + Math.min(35, writeActs * 9) + avgMockPct * 0.2));
+    const speaking = Math.min(100, Math.round(Math.min(50, (speakActs + chatCount) * 8) + vocabPct * 0.3 + grammarPct * 0.2));
+
+    const mistakeCounts = {
+      vocab: 0,
+      grammar: 0,
+      listening: 0,
+      reading: 0,
+      writing: 0,
+      confusable: 0,
+    };
+    (st.mistakes || []).forEach((m) => {
+      const cat = classifyMistake(m);
+      mistakeCounts[cat] = (mistakeCounts[cat] || 0) + 1;
+    });
+    const topMistakeCategory =
+      Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1])[0]?.[1] > 0
+        ? Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1])[0][0]
+        : 'none';
+
+    const dailyPlan = computeDailyPlan(st, curLevelData, nowMs);
+
+    return {
+      activeLevel: activeLvl,
+      streakCount: Number(st.streak?.count) || 0,
+      masteredVocab: curSummary.vMastered,
+      totalVocab: curSummary.vTotal,
+      masteredGrammar: curSummary.gMastered,
+      totalGrammar: curSummary.gTotal,
+      dueCount: dailyPlan.dueCount,
+      skills: { listening, reading, writing, speaking },
+      levelProgress,
+      mistakeCounts,
+      topMistakeCategory,
+      daysSeries: dailyPlan.daysSeries,
+      activeDays7d: dailyPlan.activeDays7d,
+      weeklyGoalDays: dailyPlan.weeklyGoalDays,
+    };
+  }
+
+  function buildNotifications(state, levelData, nowMs = Date.now()) {
+    const st = normalizeStateObject(state);
+    const readIds = st.notifications?.readIds || {};
+    const dismissedIds = st.notifications?.dismissedIds || {};
+    const plan = computeDailyPlan(st, levelData, nowMs);
+    const items = [];
+
+    if (!st.profile?.onboardingCompleted) {
+      items.push({
+        id: 'notif-placement',
+        type: 'onboarding',
+        title: 'Chưa xác định trình độ đầu vào',
+        body: 'Làm nhanh bài Placement Test 12 câu để lộ trình HSK phù hợp nhất với bạn.',
+        actionTab: 'placement',
+      });
+    }
+    if (plan.dueCount > 0) {
+      items.push({
+        id: `notif-srs-${plan.todayKey}`,
+        type: 'srs',
+        title: `Có ${plan.dueCount} thẻ từ vựng đến hạn ôn`,
+        body: 'Ôn tập ngay để tránh quên theo đường cong Ebbinghaus.',
+        actionTab: 'flashcards',
+      });
+    }
+    if (plan.todayCards === 0 && (Number(st.streak?.count) || 0) > 0) {
+      items.push({
+        id: `notif-streak-${plan.todayKey}`,
+        type: 'streak',
+        title: `Giữ chuỗi ${st.streak.count} ngày học liên tiếp`,
+        body: 'Hoàn thành ít nhất 1 thẻ hoặc 1 câu hỏi hôm nay để duy trì streak!',
+        actionTab: 'flashcards',
+      });
+    }
+    if (Array.isArray(st.mistakes) && st.mistakes.length >= 3) {
+      items.push({
+        id: 'notif-mistakes',
+        type: 'mistakes',
+        title: `${st.mistakes.length} lỗi sai cần ôn tập`,
+        body: 'Rà soát các câu trả lời sai trước đây theo từng nhóm kỹ năng.',
+        actionTab: 'mocktest-mistakes',
+      });
+    }
+    if (plan.activeDays7d < plan.weeklyGoalDays) {
+      items.push({
+        id: `notif-weekly-${plan.todayKey}`,
+        type: 'goal',
+        title: `Mục tiêu tuần: ${plan.activeDays7d}/${plan.weeklyGoalDays} ngày`,
+        body: `Còn ${plan.weeklyGoalDays - plan.activeDays7d} ngày nữa là đạt mục tiêu học trong tuần.`,
+        actionTab: 'learn',
+      });
+    }
+
+    return items
+      .filter((n) => !dismissedIds[n.id])
+      .map((n) => ({ ...n, read: Boolean(readIds[n.id]) }));
   }
 
   return {
     DAY_MS,
+    SRS_FACETS,
+    MISTAKE_CATEGORIES,
+    formatDateKey,
+    getDefaultProfile,
     getDefaultState,
     normalizeDeletedMistakes,
     migrateSrsRecords,
+    classifyMistake,
     normalizeStateObject,
     hasMeaningfulProgress,
     mergeCustomArrays,
     mergeLearningStates,
     prepareCloudSyncPayload,
     computeSrsRating,
+    recordStudyLogEntry,
+    computeDailyPlan,
+    computeSkillAnalytics,
+    buildNotifications,
   };
 });

@@ -27,7 +27,10 @@
   <link rel="stylesheet" href="style.css" />
   <script src="data/hsk-data.js" defer></script>
   <script src="core/srs-engine.js" defer></script>
+  <script src="core/curriculum-engine.js" defer></script>
   <script src="services/audio-service.js" defer></script>
+  <script src="services/ai-service.js" defer></script>
+  <script src="modules/platform-ui.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body class="auth-locked">
@@ -204,6 +207,23 @@
         </span>
         <button
           type="button"
+          id="btn-open-placement"
+          class="btn btn-outline btn-sm"
+          title="Đánh giá nhanh năng lực HSK 1–6"
+        >
+          🎯 Kiểm tra đầu vào
+        </button>
+        <button
+          type="button"
+          id="btn-notifications"
+          class="btn btn-outline btn-sm btn-notif-bell"
+          title="Thông báo & Mục tiêu tuần"
+          aria-label="Mở thông báo học tập"
+        >
+          🔔 <span id="notif-badge" class="notif-badge hidden">0</span>
+        </button>
+        <button
+          type="button"
           id="btn-export-json"
           class="btn btn-outline btn-sm admin-only"
           title="Xuất tiến độ học ra tệp JSON"
@@ -257,6 +277,9 @@
       <div class="admin-banner-actions">
         <button type="button" id="btn-admin-users" class="btn btn-primary btn-sm">
           👥 Quản lý người dùng
+        </button>
+        <button type="button" id="btn-admin-console" class="btn btn-jade btn-sm">
+          🛡️ Quản trị nâng cao
         </button>
         <button type="button" id="btn-admin-open-api" class="btn btn-outline btn-sm">
           ⚙️ Cấu hình AI &amp; Proxy
@@ -357,29 +380,48 @@
       </div>
     </section>
 
-    <nav id="main-tabs" class="main-tabs" role="tablist" aria-label="Khu vực luyện tập">
-      <button type="button" class="tab-btn active" data-tab="flashcards" role="tab" aria-selected="true">
-        Từ vựng &amp; SRS
+    <nav id="main-tabs" class="main-tabs" role="tablist" aria-label="Khu vực học tập chính">
+      <button type="button" class="tab-btn active" data-tab="dashboard" role="tab" aria-selected="true">
+        🏠 Tổng quan
       </button>
-      <button type="button" class="tab-btn" data-tab="writing" role="tab" aria-selected="false">
-        Luyện viết nét
+      <button type="button" class="tab-btn" data-tab="learn" role="tab" aria-selected="false">
+        🗺️ Lộ trình
       </button>
-      <button type="button" class="tab-btn" data-tab="grammar" role="tab" aria-selected="false">
-        Ngữ pháp
+      <button type="button" class="tab-btn" data-tab="flashcards" role="tab" aria-selected="false">
+        🃏 Từ vựng &amp; SRS
+      </button>
+      <button type="button" class="tab-btn" data-tab="skills" role="tab" aria-selected="false">
+        🎯 Luyện kỹ năng
       </button>
       <button type="button" class="tab-btn" data-tab="mocktest" role="tab" aria-selected="false">
-        Phòng thi thử
+        📝 Thi thử
       </button>
-      <button type="button" class="tab-btn" data-tab="news" role="tab" aria-selected="false">
-        Đọc thực tế
-      </button>
-      <button type="button" class="tab-btn" data-tab="chat" role="tab" aria-selected="false">
-        💬 Giao tiếp AI 1-1
+      <button type="button" class="tab-btn" data-tab="analytics" role="tab" aria-selected="false">
+        📊 Tiến độ
       </button>
     </nav>
 
+    <div id="skills-subnav" class="skills-subnav card hidden" role="tablist" aria-label="Kỹ năng HSK">
+      <button type="button" class="subnav-btn active" data-skill-tab="listening" role="tab">🎧 Luyện nghe</button>
+      <button type="button" class="subnav-btn" data-skill-tab="chat" role="tab">🗣️ Nói &amp; AI 1-1</button>
+      <button type="button" class="subnav-btn" data-skill-tab="news" role="tab">📖 Đọc thực tế</button>
+      <button type="button" class="subnav-btn" data-skill-tab="writinglab" role="tab">✍️ Viết câu &amp; Đoạn</button>
+      <button type="button" class="subnav-btn" data-skill-tab="writing" role="tab">🖌️ Viết nét</button>
+      <button type="button" class="subnav-btn" data-skill-tab="grammar" role="tab">📐 Ngữ pháp</button>
+    </div>
+
+    <!-- Panel 0: Dashboard Action Center -->
+    <section id="panel-dashboard" class="tab-panel active" role="tabpanel">
+      <div id="dashboard-action-root" class="dashboard-action-root"></div>
+    </section>
+
+    <!-- Panel 0B: Learning Path (Lộ trình theo Unit & Bài học) -->
+    <section id="panel-learn" class="tab-panel hidden" role="tabpanel">
+      <div id="learning-path-root" class="learning-path-root"></div>
+    </section>
+
     <!-- Panel 1: Từ vựng & SRS -->
-    <section id="panel-flashcards" class="tab-panel active" role="tabpanel">
+    <section id="panel-flashcards" class="tab-panel hidden" role="tabpanel">
       <div class="panel-toolbar card">
         <div class="toolbar-group">
           <label for="fc-mode-select" class="sr-only">Chế độ lọc thẻ</label>
@@ -388,6 +430,14 @@
             <option value="all">Tất cả từ vựng</option>
             <option value="hard">Từ khó / Hay quên</option>
             <option value="mastered">Đã thuộc</option>
+          </select>
+
+          <label for="fc-facet-select" class="sr-only">Kiểu ôn tập thẻ</label>
+          <select id="fc-facet-select" class="form-select" title="Chọn khía cạnh ghi nhớ SRS">
+            <option value="meaning">Mặt 1: Hán tự → Nghĩa</option>
+            <option value="reading">Mặt 2: Pinyin &amp; Mặt chữ</option>
+            <option value="listening">Mặt 3: Nghe âm thanh</option>
+            <option value="usage">Mặt 4: Ngữ cảnh câu ví dụ</option>
           </select>
 
           <label for="fc-search" class="sr-only">Tìm kiếm từ vựng</label>
@@ -650,12 +700,13 @@
         <div class="results-toolbar card">
           <div>
             <h3 class="section-heading">Sổ tay lỗi sai</h3>
-            <p class="muted-meta">Tổng hợp các câu trả lời sai để ôn tập lại có chủ đích.</p>
+            <p class="muted-meta">Tổng hợp các câu trả lời sai được phân loại theo kỹ năng để ôn tập có chủ đích.</p>
           </div>
           <button type="button" id="btn-mistakes-back" class="btn btn-outline btn-sm">
             ← Quay lại phòng thi
           </button>
         </div>
+        <div id="mistake-category-filters" class="mistake-category-filters" role="group" aria-label="Lọc theo nhóm lỗi sai"></div>
         <div id="mistakes-list" class="mistakes-list"></div>
       </div>
     </section>
@@ -797,6 +848,21 @@
           <div id="chat-mic-status" class="chat-mic-status muted-meta" aria-live="polite"></div>
         </div>
       </div>
+    </section>
+
+    <!-- Panel 7: Listening Lab -->
+    <section id="panel-listening" class="tab-panel hidden" role="tabpanel">
+      <div id="listening-lab-root" class="listening-lab-root"></div>
+    </section>
+
+    <!-- Panel 8: Writing Lab -->
+    <section id="panel-writinglab" class="tab-panel hidden" role="tabpanel">
+      <div id="writing-lab-root" class="writing-lab-root"></div>
+    </section>
+
+    <!-- Panel 9: Learning Analytics -->
+    <section id="panel-analytics" class="tab-panel hidden" role="tabpanel">
+      <div id="analytics-root" class="analytics-root"></div>
     </section>
   </main>
 
@@ -994,6 +1060,57 @@
 
         <div id="admin-users-status" class="api-test-status" role="status"></div>
         <div id="admin-users-list" class="admin-users-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Placement Test & Onboarding Modal -->
+  <div id="modal-placement" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-placement-title">
+    <div class="modal-card modal-wide-card">
+      <div class="modal-header">
+        <h3 id="modal-placement-title">🎯 Đánh giá năng lực &amp; Mục tiêu HSK</h3>
+        <button type="button" id="btn-close-placement-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+      </div>
+      <div id="placement-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Unit Lesson & Mini-Quiz Modal -->
+  <div id="modal-unit-lesson" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-unit-title">
+    <div class="modal-card modal-wide-card">
+      <div class="modal-header">
+        <h3 id="modal-unit-title">📘 Bài học Unit</h3>
+        <button type="button" id="btn-close-unit-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+      </div>
+      <div id="unit-lesson-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Notification Center & Weekly Goals Modal -->
+  <div id="modal-notifications" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-notif-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-notif-title">🔔 Thông báo &amp; Mục tiêu tuần</h3>
+        <button type="button" id="btn-close-notif-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+      </div>
+      <div id="notifications-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Admin Advanced Console Modal (Content Review, Audit Logs, AI Usage) -->
+  <div id="modal-admin-console" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-admin-console-title">
+    <div class="modal-card modal-wide-card">
+      <div class="modal-header">
+        <h3 id="modal-admin-console-title">🛡️ Quản trị nâng cao &amp; Kiểm duyệt AI</h3>
+        <button type="button" id="btn-close-admin-console" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="admin-console-tabs" role="tablist">
+          <button type="button" class="btn btn-sm btn-primary" data-admin-tab="reviews">📋 Duyệt học liệu AI</button>
+          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="audit">🧾 Nhật ký Admin</button>
+          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="aiusage">🤖 Thống kê AI</button>
+        </div>
+        <div id="admin-console-body" class="admin-console-body"></div>
       </div>
     </div>
   </div>
