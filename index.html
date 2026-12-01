@@ -252,6 +252,9 @@
         <span class="muted-meta">Toàn quyền cấu hình Gemini AI, sao lưu/khôi phục JSON và cập nhật tài liệu HSK.</span>
       </div>
       <div class="admin-banner-actions">
+        <button type="button" id="btn-admin-users" class="btn btn-primary btn-sm">
+          👥 Quản lý người dùng
+        </button>
         <button type="button" id="btn-admin-open-api" class="btn btn-outline btn-sm">
           ⚙️ Cấu hình AI &amp; Proxy
         </button>
@@ -1000,6 +1003,45 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin User Management Modal -->
+  <div
+    id="modal-admin-users"
+    class="modal-overlay hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-admin-users-title"
+  >
+    <div class="modal-card modal-admin-users-card">
+      <div class="modal-header">
+        <div class="admin-users-title-wrap">
+          <h3 id="modal-admin-users-title">👥 Quản lý người dùng</h3>
+          <span id="admin-users-count-badge" class="pill-badge">0 tài khoản</span>
+        </div>
+        <button type="button" id="btn-close-admin-users-modal" class="btn-icon" aria-label="Đóng cửa sổ">
+          ✕
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="admin-users-toolbar">
+          <input
+            type="search"
+            id="input-admin-users-search"
+            class="form-input"
+            placeholder="Tìm theo tên hiển thị hoặc @username..."
+            autocomplete="off"
+          />
+          <button type="button" id="btn-admin-users-refresh" class="btn btn-outline btn-sm">
+            🔄 Tải lại
+          </button>
+        </div>
+
+        <div id="admin-users-status" class="api-test-status" role="status"></div>
+        <div id="admin-users-list" class="admin-users-list"></div>
       </div>
     </div>
   </div>

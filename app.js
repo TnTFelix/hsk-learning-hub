@@ -3725,6 +3725,8 @@ const HSK_EXTRA_VOCAB = {
   let state = loadState();
   let apiConfig = loadApiConfig();
   let adminSession = loadAdminSession();
+  let adminUsersCache = [];
+  let adminUsersActivePanel = null;
   let currentRole = 'user';
   let adminScopeActive = false; // true khi đang chạy tác vụ chỉ dành cho Admin
 
@@ -4439,6 +4441,7 @@ const HSK_EXTRA_VOCAB = {
   function logoutAdmin() {
     clearAdminSession();
     closeApiModal();
+    closeAdminUsersModal();
     applyRoleUI();
     applyAuthUI();
     switchAuthTab('login');
@@ -4937,6 +4940,320 @@ const HSK_EXTRA_VOCAB = {
       showToast('Đã đổi mật khẩu thành công!', 'success');
     } catch (err) {
       setErr(`❌ ${err.message}`);
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Admin User Management (List, Search, Progress Summary, Reset PW, Delete)
+  // --------------------------------------------------------------------------
+  function formatVnDateTime(ts, fallback = 'Chưa đồng bộ') {
+    const n = Number(ts);
+    if (!n || Number.isNaN(n)) return fallback;
+    try {
+      return new Date(n).toLocaleString('vi-VN', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function updateAdminUsersCountBadge(filteredCount, totalCount) {
+    const badge = $('admin-users-count-badge');
+    if (!badge) return;
+    if (filteredCount !== undefined && filteredCount !== totalCount) {
+      badge.textContent = `${filteredCount} / ${totalCount} tài khoản`;
+    } else {
+      badge.textContent = `${totalCount} tài khoản`;
+    }
+  }
+
+  function closeAdminUsersModal() {
+    const modal = $('modal-admin-users');
+    if (modal) modal.classList.add('hidden');
+    adminUsersActivePanel = null;
+  }
+
+  function openAdminUsersModal() {
+    if (!isAdmin()) {
+      showToast('Chỉ Admin mới có quyền quản lý người dùng.', 'error');
+      return;
+    }
+    const modal = $('modal-admin-users');
+    if (!modal) return;
+    adminUsersActivePanel = null;
+    if ($('input-admin-users-search')) $('input-admin-users-search').value = '';
+    if ($('admin-users-status')) {
+      $('admin-users-status').textContent = '';
+      $('admin-users-status').className = 'api-test-status';
+    }
+    modal.classList.remove('hidden');
+    fetchAdminUsers();
+  }
+
+  async function fetchAdminUsers() {
+    if (!isAdmin() || !adminSession?.token) return;
+    const proxyUrl = getEffectiveProxyUrl();
+    const statusEl = $('admin-users-status');
+    const refreshBtn = $('btn-admin-users-refresh');
+    if (!proxyUrl) return;
+
+    setButtonLoading(refreshBtn, true, '⏳ Đang tải...');
+    if (statusEl) {
+      statusEl.textContent = 'Đang tải danh sách tài khoản từ Cloudflare D1...';
+      statusEl.className = 'api-test-status';
+    }
+
+    try {
+      const res = await fetch(`${proxyUrl}/admin/users`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${adminSession.token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error?.message || 'Không tải được danh sách người dùng.');
+      }
+
+      adminUsersCache = Array.isArray(data.users) ? data.users : [];
+      if (statusEl) {
+        statusEl.textContent = '';
+        statusEl.className = 'api-test-status';
+      }
+      renderAdminUsersList();
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `❌ ${err.message}`;
+        statusEl.className = 'api-test-status error';
+      }
+    } finally {
+      setButtonLoading(refreshBtn, false);
+    }
+  }
+
+  function renderAdminUsersList() {
+    const listEl = $('admin-users-list');
+    if (!listEl) return;
+
+    const query = ($('input-admin-users-search')?.value || '').trim().toLowerCase();
+    const totalCount = adminUsersCache.length;
+    const filtered = query
+      ? adminUsersCache.filter(
+          (u) =>
+            String(u.displayName || '').toLowerCase().includes(query) ||
+            String(u.username || '').toLowerCase().includes(query)
+        )
+      : adminUsersCache;
+
+    updateAdminUsersCountBadge(filtered.length, totalCount);
+
+    if (!totalCount) {
+      listEl.innerHTML =
+        '<div class="admin-user-empty">Chưa có tài khoản học viên nào đăng ký.</div>';
+      return;
+    }
+
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="admin-user-empty">Không tìm thấy tài khoản khớp với "${escapeHtml(
+        query
+      )}".</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map((u) => {
+        const display = u.displayName || u.username || 'Học viên';
+        const initial = display.trim().charAt(0).toUpperCase() || 'U';
+        const s = u.stats || {};
+        const showReset =
+          adminUsersActivePanel?.type === 'reset' && adminUsersActivePanel.userId === u.id;
+        const showDelete =
+          adminUsersActivePanel?.type === 'delete' && adminUsersActivePanel.userId === u.id;
+
+        return `
+          <div class="admin-user-card" data-user-card="${escapeHtml(u.id)}">
+            <div class="admin-user-top">
+              <div class="admin-user-identity">
+                <div class="admin-user-avatar" aria-hidden="true">${escapeHtml(initial)}</div>
+                <div class="admin-user-names">
+                  <strong>${escapeHtml(display)}</strong>
+                  <span class="muted-meta">@${escapeHtml(u.username)}</span>
+                </div>
+              </div>
+              <div class="admin-user-dates">
+                <span>Tạo: ${escapeHtml(formatVnDateTime(u.createdAt, '—'))}</span>
+                <span>Đồng bộ: ${escapeHtml(formatVnDateTime(u.progressUpdatedAt, 'Chưa đồng bộ'))}</span>
+              </div>
+            </div>
+
+            <div class="admin-user-stats">
+              <span class="admin-stat-chip">📘 HSK ${Number(s.activeLevel) || 1}</span>
+              <span class="admin-stat-chip">🔥 ${Number(s.streak) || 0} ngày</span>
+              <span class="admin-stat-chip">🃏 ${Number(s.masteredVocab) || 0} từ</span>
+              <span class="admin-stat-chip">📐 ${Number(s.masteredGrammar) || 0} ngữ pháp</span>
+              <span class="admin-stat-chip">📝 ${Number(s.examsCount) || 0} đề</span>
+              <span class="admin-stat-chip">⚠️ ${Number(s.mistakesCount) || 0} lỗi sai</span>
+            </div>
+
+            <div class="admin-user-actions">
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                data-open-reset="${escapeHtml(u.id)}"
+              >
+                🔑 Đặt lại MK
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                data-open-delete="${escapeHtml(u.id)}"
+              >
+                🗑️ Xóa
+              </button>
+            </div>
+
+            ${
+              showReset
+                ? `
+              <div class="admin-user-inline-form">
+                <input
+                  type="password"
+                  class="form-input"
+                  id="input-admin-reset-${escapeHtml(u.id)}"
+                  data-reset-input="${escapeHtml(u.id)}"
+                  placeholder="Mật khẩu mới (6–128 ký tự)..."
+                  autocomplete="new-password"
+                />
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  data-submit-reset="${escapeHtml(u.id)}"
+                >
+                  Lưu MK
+                </button>
+                <button type="button" class="btn btn-outline btn-sm" data-cancel-inline="1">
+                  Hủy
+                </button>
+              </div>
+            `
+                : ''
+            }
+
+            ${
+              showDelete
+                ? `
+              <div class="admin-user-inline-form is-danger">
+                <span class="admin-user-inline-warn">Xóa vĩnh viễn @${escapeHtml(
+                  u.username
+                )} và tiến độ học?</span>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  data-confirm-delete="${escapeHtml(u.id)}"
+                  data-delete-username="${escapeHtml(u.username)}"
+                >
+                  Xác nhận xóa
+                </button>
+                <button type="button" class="btn btn-outline btn-sm" data-cancel-inline="1">
+                  Hủy
+                </button>
+              </div>
+            `
+                : ''
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    if (adminUsersActivePanel?.type === 'reset') {
+      setTimeout(() => $(`input-admin-reset-${adminUsersActivePanel.userId}`)?.focus(), 20);
+    }
+  }
+
+  async function handleAdminResetUserPassword(userId, newPassword, btn) {
+    if (!isAdmin() || !adminSession?.token) return;
+    const statusEl = $('admin-users-status');
+    const proxyUrl = getEffectiveProxyUrl();
+    const pass = String(newPassword || '');
+
+    if (pass.length < 6 || pass.length > 128) {
+      if (statusEl) {
+        statusEl.textContent = 'Mật khẩu mới phải có từ 6 đến 128 ký tự.';
+        statusEl.className = 'api-test-status error';
+      }
+      return;
+    }
+
+    setButtonLoading(btn, true, '⏳ Đang lưu...');
+    try {
+      const res = await fetch(
+        `${proxyUrl}/admin/users/${encodeURIComponent(userId)}/reset-password`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminSession.token}`,
+          },
+          body: JSON.stringify({ newPassword: pass }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error?.message || 'Không thể đặt lại mật khẩu.');
+      }
+
+      adminUsersActivePanel = null;
+      if (statusEl) {
+        statusEl.textContent = `✅ Đã đặt lại mật khẩu cho @${data.username}.`;
+        statusEl.className = 'api-test-status success';
+      }
+      renderAdminUsersList();
+      showToast(`Đã đặt lại mật khẩu cho @${data.username}!`, 'success');
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `❌ ${err.message}`;
+        statusEl.className = 'api-test-status error';
+      }
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  async function handleAdminDeleteUser(userId, username, btn) {
+    if (!isAdmin() || !adminSession?.token) return;
+    const statusEl = $('admin-users-status');
+    const proxyUrl = getEffectiveProxyUrl();
+
+    setButtonLoading(btn, true, '⏳ Đang xóa...');
+    try {
+      const res = await fetch(`${proxyUrl}/admin/users/${encodeURIComponent(userId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminSession.token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error?.message || 'Không thể xóa tài khoản.');
+      }
+
+      adminUsersCache = adminUsersCache.filter((u) => u.id !== userId);
+      adminUsersActivePanel = null;
+      if (statusEl) {
+        statusEl.textContent = `✅ Đã xóa tài khoản @${username || data.username}.`;
+        statusEl.className = 'api-test-status success';
+      }
+      renderAdminUsersList();
+      showToast(`Đã xóa tài khoản @${username || data.username}.`, 'info');
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `❌ ${err.message}`;
+        statusEl.className = 'api-test-status error';
+      }
     } finally {
       setButtonLoading(btn, false);
     }
@@ -7999,6 +8316,68 @@ Trả lời súc tích, dễ nhớ.`;
       const file = e.target.files?.[0];
       if (file) importLearningData(file);
       e.target.value = '';
+    });
+
+    $('btn-admin-users')?.addEventListener('click', openAdminUsersModal);
+    $('btn-close-admin-users-modal')?.addEventListener('click', closeAdminUsersModal);
+    $('modal-admin-users')?.addEventListener('click', (e) => {
+      if (e.target === $('modal-admin-users')) closeAdminUsersModal();
+    });
+    $('btn-admin-users-refresh')?.addEventListener('click', fetchAdminUsers);
+    $('input-admin-users-search')?.addEventListener('input', renderAdminUsersList);
+    $('admin-users-list')?.addEventListener('click', (e) => {
+      const openReset = e.target.closest('[data-open-reset]');
+      if (openReset) {
+        const uid = openReset.dataset.openReset;
+        adminUsersActivePanel =
+          adminUsersActivePanel?.type === 'reset' && adminUsersActivePanel.userId === uid
+            ? null
+            : { type: 'reset', userId: uid };
+        renderAdminUsersList();
+        return;
+      }
+
+      const openDelete = e.target.closest('[data-open-delete]');
+      if (openDelete) {
+        const uid = openDelete.dataset.openDelete;
+        adminUsersActivePanel =
+          adminUsersActivePanel?.type === 'delete' && adminUsersActivePanel.userId === uid
+            ? null
+            : { type: 'delete', userId: uid };
+        renderAdminUsersList();
+        return;
+      }
+
+      const cancelBtn = e.target.closest('[data-cancel-inline]');
+      if (cancelBtn) {
+        adminUsersActivePanel = null;
+        renderAdminUsersList();
+        return;
+      }
+
+      const submitReset = e.target.closest('[data-submit-reset]');
+      if (submitReset) {
+        const uid = submitReset.dataset.submitReset;
+        const input = $(`input-admin-reset-${uid}`);
+        handleAdminResetUserPassword(uid, input?.value || '', submitReset);
+        return;
+      }
+
+      const confirmDel = e.target.closest('[data-confirm-delete]');
+      if (confirmDel) {
+        const uid = confirmDel.dataset.confirmDelete;
+        const uname = confirmDel.dataset.deleteUsername || '';
+        handleAdminDeleteUser(uid, uname, confirmDel);
+      }
+    });
+    $('admin-users-list')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const input = e.target.closest('[data-reset-input]');
+      if (!input) return;
+      e.preventDefault();
+      const uid = input.dataset.resetInput;
+      const btn = input.closest('.admin-user-inline-form')?.querySelector('[data-submit-reset]');
+      handleAdminResetUserPassword(uid, input.value || '', btn);
     });
 
     $('btn-open-api-modal')?.addEventListener('click', openApiModal);
