@@ -3160,8 +3160,13 @@ body:not(.role-admin) .admin-only {
 }
 
 @media (max-width: 600px) {
-  .modal-auth-card {
+  .modal-auth-card,
+  .auth-gate-card {
     padding: 1.15rem;
+  }
+
+  .auth-gate-screen {
+    padding: 1rem 0.85rem;
   }
 
   .account-actions {
@@ -3176,4 +3181,68 @@ body:not(.role-admin) .admin-only {
   .auth-tab-btn {
     min-height: 40px;
   }
+}
+
+/* ---------- Dedicated Full-Screen Login / Register Gate ---------- */
+body.auth-locked .app-header,
+body.auth-locked .app-main,
+body.auth-locked .modal-overlay {
+  display: none !important;
+}
+
+body:not(.auth-locked) #auth-gate-screen {
+  display: none !important;
+}
+
+body.role-admin #btn-user-auth {
+  display: none !important;
+}
+
+.auth-gate-screen {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 1.25rem;
+  background: linear-gradient(155deg, #fff5f5 0%, #f8fafc 48%, #f0fdfa 100%);
+}
+
+.auth-gate-inner {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.auth-gate-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.85rem;
+  text-align: left;
+}
+
+.auth-gate-brand .brand-mark {
+  flex-shrink: 0;
+}
+
+.auth-gate-card {
+  width: 100%;
+  max-width: 440px;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 1.5rem;
+}
+
+.auth-gate-note {
+  margin: 1rem 0 0;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--muted);
 }

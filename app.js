@@ -3697,7 +3697,6 @@ const HSK_EXTRA_VOCAB = {
   const API_CONFIG_KEY = 'hsk_hub_api_config_v1';
   const ADMIN_SESSION_KEY = 'hsk_hub_admin_session_v1';
   const USER_SESSION_KEY = 'hsk_hub_user_session_v1';
-  const AUTH_GUEST_DISMISSED_KEY = 'hsk_auth_guest_dismissed_v1';
   const DEFAULT_PROXY_URL = 'https://hsk-gemini-proxy.ngcthnh-trn1628.workers.dev';
   const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
   const FALLBACK_GEMINI_MODELS = [
@@ -4302,15 +4301,32 @@ const HSK_EXTRA_VOCAB = {
     return currentRole === 'admin';
   }
 
+  function isAuthenticated() {
+    return Boolean(isAdmin() || isUserLoggedIn());
+  }
+
+  function applyAuthGate() {
+    const locked = !isAuthenticated();
+    document.body.classList.toggle('auth-locked', locked);
+    if (locked) {
+      if ($('input-login-password')) $('input-login-password').value = '';
+      if ($('panel-auth-register')?.classList.contains('hidden')) {
+        $('tab-auth-login')?.classList.add('active');
+        $('tab-auth-register')?.classList.remove('active');
+      }
+    }
+  }
+
   function applyRoleUI() {
     const admin = isAdmin();
     document.body.classList.toggle('role-admin', admin);
     const btn = $('btn-role-auth');
     if (btn) {
       btn.classList.toggle('is-admin', admin);
-      btn.textContent = admin ? '🛡️ Admin' : '🔐 Admin';
+      btn.textContent = admin ? '🛡️ Admin (Đăng xuất)' : '🔐 Admin';
       btn.title = admin ? 'Đang ở chế độ Admin (bấm để đăng xuất)' : 'Đăng nhập quyền Admin';
     }
+    applyAuthGate();
   }
 
   async function verifyStoredAdminSession() {
@@ -4424,7 +4440,9 @@ const HSK_EXTRA_VOCAB = {
     clearAdminSession();
     closeApiModal();
     applyRoleUI();
-    showToast('Đã đăng xuất về chế độ User.', 'info');
+    applyAuthUI();
+    switchAuthTab('login');
+    showToast('Đã đăng xuất tài khoản Admin.', 'info');
   }
 
   // --------------------------------------------------------------------------
@@ -4456,7 +4474,6 @@ const HSK_EXTRA_VOCAB = {
     userSession = sessionObj;
     try {
       localStorage.setItem(USER_SESSION_KEY, JSON.stringify(sessionObj));
-      localStorage.setItem(AUTH_GUEST_DISMISSED_KEY, '1');
     } catch (_) {}
   }
 
@@ -4491,21 +4508,9 @@ const HSK_EXTRA_VOCAB = {
         btn.textContent = `👤 ${label}`;
         btn.title = `Tài khoản: @${userSession.user.username} (bấm để xem hoặc đồng bộ)`;
       } else {
-        btn.textContent = '👤 Đăng nhập / Đăng ký';
-        btn.title = 'Đăng nhập hoặc đăng ký tài khoản để đồng bộ tiến độ học';
+        btn.textContent = '👤 Tài khoản';
+        btn.title = 'Thông tin tài khoản học tập';
       }
-    }
-
-    const formsBox = $('user-auth-forms');
-    const profileBox = $('user-account-profile');
-    if (formsBox && profileBox) {
-      formsBox.classList.toggle('hidden', loggedIn);
-      profileBox.classList.toggle('hidden', !loggedIn);
-    }
-
-    const titleEl = $('modal-user-auth-title');
-    if (titleEl) {
-      titleEl.textContent = loggedIn ? 'Tài khoản của bạn' : 'Tài khoản học tập';
     }
 
     if (loggedIn) {
@@ -4529,6 +4534,8 @@ const HSK_EXTRA_VOCAB = {
         updateSyncStatusLabel('☁️ Sẵn sàng đồng bộ tiến độ học');
       }
     }
+
+    applyAuthGate();
   }
 
   function switchAuthTab(tab = 'login') {
@@ -4552,13 +4559,13 @@ const HSK_EXTRA_VOCAB = {
     }, 30);
   }
 
-  function openUserAuthModal(defaultTab = 'login') {
+  function openUserAuthModal() {
+    if (!isUserLoggedIn()) {
+      applyAuthGate();
+      return;
+    }
     const modal = $('modal-user-auth');
     if (!modal) return;
-    if ($('user-auth-status')) {
-      $('user-auth-status').textContent = '';
-      $('user-auth-status').className = 'api-test-status';
-    }
     if ($('change-pass-status')) {
       $('change-pass-status').textContent = '';
       $('change-pass-status').className = 'api-test-status';
@@ -4566,9 +4573,6 @@ const HSK_EXTRA_VOCAB = {
     $('panel-change-password')?.classList.add('hidden');
     applyAuthUI();
     modal.classList.remove('hidden');
-    if (!isUserLoggedIn()) {
-      switchAuthTab(defaultTab);
-    }
   }
 
   function closeUserAuthModal() {
@@ -4730,29 +4734,40 @@ const HSK_EXTRA_VOCAB = {
         throw new Error(data?.error?.message || 'Đăng nhập thất bại.');
       }
 
-      try {
-        localStorage.setItem(AUTH_GUEST_DISMISSED_KEY, '1');
-      } catch (_) {}
-
       if (data.role === 'admin') {
+        clearUserSession();
         saveAdminSession({ token: data.token, expiresAt: data.expiresAt });
         currentRole = 'admin';
+        state = loadState();
         applyRoleUI();
-        closeUserAuthModal();
-        showToast('Đã đăng nhập chế độ Admin!', 'success');
+        applyAuthUI();
+        renderAll();
+        if ($('input-login-password')) $('input-login-password').value = '';
+        if (statusEl) {
+          statusEl.textContent = '';
+          statusEl.className = 'api-test-status';
+        }
+        showToast('Đã đăng nhập quyền Admin!', 'success');
         return;
       }
 
+      clearAdminSession();
+      currentRole = 'user';
       saveUserSession({
         token: data.token,
         expiresAt: data.expiresAt,
         user: data.user,
       });
       state = loadState();
+      applyRoleUI();
       applyAuthUI();
       renderAll();
       await pullCloudProgress({ uploadLocalIfCloudEmpty: false });
-      closeUserAuthModal();
+      if ($('input-login-password')) $('input-login-password').value = '';
+      if (statusEl) {
+        statusEl.textContent = '';
+        statusEl.className = 'api-test-status';
+      }
       showToast(`Chào mừng ${data.user?.displayName || username} quay trở lại!`, 'success');
     } catch (err) {
       if (statusEl) {
@@ -4818,17 +4833,25 @@ const HSK_EXTRA_VOCAB = {
         throw new Error(data?.error?.message || 'Đăng ký thất bại.');
       }
 
-      // Giữ lại tiến độ học hiện có của chế độ Khách đưa sang tài khoản mới tạo
+      clearAdminSession();
+      currentRole = 'user';
       saveUserSession({
         token: data.token,
         expiresAt: data.expiresAt,
         user: data.user,
       });
+      state = loadState();
       saveState(true);
       await pushCloudProgress(true);
+      applyRoleUI();
       applyAuthUI();
       renderAll();
-      closeUserAuthModal();
+      if ($('input-reg-password')) $('input-reg-password').value = '';
+      if ($('input-reg-confirm')) $('input-reg-confirm').value = '';
+      if (statusEl) {
+        statusEl.textContent = '';
+        statusEl.className = 'api-test-status';
+      }
       showToast(`Tạo tài khoản thành công! Chào ${data.user?.displayName || username}.`, 'success');
     } catch (err) {
       setErr(`❌ ${err.message}`);
@@ -4844,10 +4867,11 @@ const HSK_EXTRA_VOCAB = {
       await pushCloudProgress(true);
     }
     clearUserSession();
+    closeUserAuthModal();
     state = loadState();
     applyAuthUI();
-    renderAll();
-    closeUserAuthModal();
+    applyRoleUI();
+    switchAuthTab('login');
     showToast('Đã đăng xuất tài khoản.', 'info');
   }
 
@@ -7981,7 +8005,7 @@ Trả lời súc tích, dễ nhớ.`;
     $('btn-admin-open-api')?.addEventListener('click', openApiModal);
     $('btn-admin-logout')?.addEventListener('click', logoutAdmin);
 
-    $('btn-user-auth')?.addEventListener('click', () => openUserAuthModal('login'));
+    $('btn-user-auth')?.addEventListener('click', () => openUserAuthModal());
     $('btn-close-user-auth-modal')?.addEventListener('click', closeUserAuthModal);
     $('modal-user-auth')?.addEventListener('click', (e) => {
       if (e.target === $('modal-user-auth')) closeUserAuthModal();
@@ -8017,12 +8041,6 @@ Trả lời súc tích, dễ nhớ.`;
         e.preventDefault();
         handleUserRegister();
       }
-    });
-    $('btn-continue-guest')?.addEventListener('click', () => {
-      try {
-        localStorage.setItem(AUTH_GUEST_DISMISSED_KEY, '1');
-      } catch (_) {}
-      closeUserAuthModal();
     });
     $('btn-sync-progress-now')?.addEventListener('click', () => pushCloudProgress(false));
     $('btn-toggle-change-pass')?.addEventListener('click', () => {
@@ -8780,6 +8798,9 @@ Trả lời súc tích, dễ nhớ.`;
   // Bootstrap
   // --------------------------------------------------------------------------
   function init() {
+    if (adminSession && adminSession.token && Number(adminSession.expiresAt) > Date.now()) {
+      currentRole = 'admin';
+    }
     applyRoleUI();
     applyAuthUI();
     bindEvents();
@@ -8789,13 +8810,6 @@ Trả lời súc tích, dễ nhớ.`;
     verifyStoredAdminSession();
     verifyStoredUserSession();
     initInstallAssistant();
-    let guestDismissed = false;
-    try {
-      guestDismissed = localStorage.getItem(AUTH_GUEST_DISMISSED_KEY) === '1';
-    } catch (_) {}
-    if (!userSession && !adminSession && !guestDismissed) {
-      openUserAuthModal('login');
-    }
   }
 
   if (document.readyState === 'loading') {

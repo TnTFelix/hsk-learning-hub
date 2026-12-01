@@ -27,7 +27,146 @@
   <link rel="stylesheet" href="style.css" />
   <script src="app.js" defer></script>
 </head>
-<body>
+<body class="auth-locked">
+  <section id="auth-gate-screen" class="auth-gate-screen" aria-label="Đăng nhập hoặc đăng ký tài khoản">
+    <div class="auth-gate-inner">
+      <div class="auth-gate-brand">
+        <span class="brand-mark" lang="zh-CN" aria-hidden="true">汉</span>
+        <div>
+          <h1 class="brand-title">HSK Learning &amp; Practice Hub</h1>
+          <p class="brand-subtitle">Lộ trình HSK 1–6 · SRS · Viết nét · Thi thử AI</p>
+        </div>
+      </div>
+
+      <div class="auth-gate-card">
+        <div class="auth-tabs" role="tablist" aria-label="Đăng nhập hoặc Đăng ký">
+          <button
+            type="button"
+            id="tab-auth-login"
+            class="auth-tab-btn active"
+            role="tab"
+            aria-selected="true"
+          >
+            Đăng nhập
+          </button>
+          <button
+            type="button"
+            id="tab-auth-register"
+            class="auth-tab-btn"
+            role="tab"
+            aria-selected="false"
+          >
+            Đăng ký tài khoản
+          </button>
+        </div>
+
+        <div id="panel-auth-login" class="auth-panel">
+          <div class="form-field">
+            <label for="input-login-username">Tên đăng nhập / Tài khoản</label>
+            <input
+              type="text"
+              id="input-login-username"
+              class="form-input"
+              placeholder="Nhập tên đăng nhập..."
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="form-field">
+            <label for="input-login-password">Mật khẩu</label>
+            <div class="input-with-btn">
+              <input
+                type="password"
+                id="input-login-password"
+                class="form-input"
+                placeholder="Nhập mật khẩu..."
+                autocomplete="current-password"
+              />
+              <button type="button" id="btn-toggle-login-pass" class="btn btn-outline btn-sm">
+                Hiện
+              </button>
+            </div>
+          </div>
+
+          <div class="auth-submit-row">
+            <button type="button" id="btn-user-login-submit" class="btn btn-primary">
+              🔓 Đăng nhập
+            </button>
+          </div>
+        </div>
+
+        <div id="panel-auth-register" class="auth-panel hidden">
+          <div class="form-field">
+            <label for="input-reg-displayname">Tên hiển thị</label>
+            <input
+              type="text"
+              id="input-reg-displayname"
+              class="form-input"
+              placeholder="Ví dụ: Ngọc Thành"
+              maxlength="40"
+              autocomplete="name"
+            />
+          </div>
+
+          <div class="form-field">
+            <label for="input-reg-username">Tên đăng nhập (3–24 ký tự: a-z, 0-9, _)</label>
+            <input
+              type="text"
+              id="input-reg-username"
+              class="form-input"
+              placeholder="Ví dụ: thanhhsk99"
+              maxlength="24"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="form-field">
+            <label for="input-reg-password">Mật khẩu (tối thiểu 6 ký tự)</label>
+            <div class="input-with-btn">
+              <input
+                type="password"
+                id="input-reg-password"
+                class="form-input"
+                placeholder="Tạo mật khẩu..."
+                autocomplete="new-password"
+              />
+              <button type="button" id="btn-toggle-reg-pass" class="btn btn-outline btn-sm">
+                Hiện
+              </button>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="input-reg-confirm">Nhập lại mật khẩu</label>
+            <input
+              type="password"
+              id="input-reg-confirm"
+              class="form-input"
+              placeholder="Nhập lại mật khẩu..."
+              autocomplete="new-password"
+            />
+          </div>
+
+          <div class="auth-submit-row">
+            <button type="button" id="btn-user-register-submit" class="btn btn-primary">
+              ✨ Tạo tài khoản
+            </button>
+          </div>
+        </div>
+
+        <div id="user-auth-status" class="api-test-status" role="status"></div>
+
+        <p class="auth-gate-note">
+          Đăng nhập để vào học và tự động đồng bộ tiến độ HSK trên mọi thiết bị.
+        </p>
+      </div>
+    </div>
+  </section>
+
   <header class="app-header">
     <div class="container header-inner">
       <div class="brand">
@@ -97,7 +236,7 @@
         <button
           type="button"
           id="btn-role-auth"
-          class="btn btn-outline btn-sm btn-role-auth"
+          class="btn btn-outline btn-sm btn-role-auth admin-only"
           title="Chuyển đổi quyền Admin"
         >
           🔐 Admin
@@ -123,7 +262,7 @@
           📥 Nhập JSON
         </button>
         <button type="button" id="btn-admin-logout" class="btn btn-outline btn-sm">
-          Đăng xuất về User
+          🚪 Đăng xuất
         </button>
       </div>
     </section>
@@ -783,7 +922,7 @@
     </div>
   </div>
 
-  <!-- User Login / Register / Account Modal -->
+  <!-- User Account Profile Modal (logged in) -->
   <div
     id="modal-user-auth"
     class="modal-overlay hidden"
@@ -793,143 +932,14 @@
   >
     <div class="modal-card modal-auth-card">
       <div class="modal-header">
-        <h3 id="modal-user-auth-title">Tài khoản học tập</h3>
+        <h3 id="modal-user-auth-title">Tài khoản của bạn</h3>
         <button type="button" id="btn-close-user-auth-modal" class="btn-icon" aria-label="Đóng cửa sổ">
           ✕
         </button>
       </div>
 
       <div class="modal-body">
-        <div id="user-auth-forms">
-          <div class="auth-tabs" role="tablist" aria-label="Đăng nhập hoặc Đăng ký">
-            <button
-              type="button"
-              id="tab-auth-login"
-              class="auth-tab-btn active"
-              role="tab"
-              aria-selected="true"
-            >
-              Đăng nhập
-            </button>
-            <button
-              type="button"
-              id="tab-auth-register"
-              class="auth-tab-btn"
-              role="tab"
-              aria-selected="false"
-            >
-              Đăng ký tài khoản
-            </button>
-          </div>
-
-          <div id="panel-auth-login" class="auth-panel">
-            <div class="form-field">
-              <label for="input-login-username">Tên đăng nhập</label>
-              <input
-                type="text"
-                id="input-login-username"
-                class="form-input"
-                placeholder="Ví dụ: minh_hsk (hoặc admin)"
-                autocomplete="username"
-                autocapitalize="none"
-                spellcheck="false"
-              />
-            </div>
-
-            <div class="form-field">
-              <label for="input-login-password">Mật khẩu</label>
-              <div class="input-with-btn">
-                <input
-                  type="password"
-                  id="input-login-password"
-                  class="form-input"
-                  placeholder="Nhập mật khẩu..."
-                  autocomplete="current-password"
-                />
-                <button type="button" id="btn-toggle-login-pass" class="btn btn-outline btn-sm">
-                  Hiện
-                </button>
-              </div>
-            </div>
-
-            <div class="auth-submit-row">
-              <button type="button" id="btn-user-login-submit" class="btn btn-primary">
-                🔓 Đăng nhập
-              </button>
-            </div>
-          </div>
-
-          <div id="panel-auth-register" class="auth-panel hidden">
-            <div class="form-field">
-              <label for="input-reg-displayname">Tên hiển thị</label>
-              <input
-                type="text"
-                id="input-reg-displayname"
-                class="form-input"
-                placeholder="Ví dụ: Ngọc Thành"
-                maxlength="40"
-                autocomplete="name"
-              />
-            </div>
-
-            <div class="form-field">
-              <label for="input-reg-username">Tên đăng nhập (3–24 ký tự: a-z, 0-9, _)</label>
-              <input
-                type="text"
-                id="input-reg-username"
-                class="form-input"
-                placeholder="Ví dụ: thanhhsk99"
-                maxlength="24"
-                autocomplete="username"
-                autocapitalize="none"
-                spellcheck="false"
-              />
-            </div>
-
-            <div class="form-field">
-              <label for="input-reg-password">Mật khẩu (tối thiểu 6 ký tự)</label>
-              <div class="input-with-btn">
-                <input
-                  type="password"
-                  id="input-reg-password"
-                  class="form-input"
-                  placeholder="Tạo mật khẩu..."
-                  autocomplete="new-password"
-                />
-                <button type="button" id="btn-toggle-reg-pass" class="btn btn-outline btn-sm">
-                  Hiện
-                </button>
-              </div>
-            </div>
-
-            <div class="form-field">
-              <label for="input-reg-confirm">Nhập lại mật khẩu</label>
-              <input
-                type="password"
-                id="input-reg-confirm"
-                class="form-input"
-                placeholder="Nhập lại mật khẩu..."
-                autocomplete="new-password"
-              />
-            </div>
-
-            <div class="auth-submit-row">
-              <button type="button" id="btn-user-register-submit" class="btn btn-primary">
-                ✨ Tạo tài khoản
-              </button>
-            </div>
-          </div>
-
-          <div id="user-auth-status" class="api-test-status" role="status"></div>
-
-          <div class="auth-guest-footer">
-            <button type="button" id="btn-continue-guest" class="btn btn-outline btn-sm">
-              Tiếp tục không cần tài khoản (Khách)
-            </button>
-          </div>
-        </div>
-
-        <div id="user-account-profile" class="hidden">
+        <div id="user-account-profile">
           <div class="account-profile-card">
             <div id="account-avatar-letter" class="account-avatar" aria-hidden="true">U</div>
             <div class="account-profile-meta">
