@@ -118,9 +118,11 @@
             <button type="button" class="btn btn-primary" data-dash-go="${esc(rec.actionTab)}">
               ▶ ${esc(rec.ctaLabel)}
             </button>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-dash-placement">
-              🎯 Kiểm tra đầu vào
-            </button>
+            ${
+              rec.actionTab === 'placement'
+                ? `<button type="button" class="btn btn-outline btn-sm" data-dash-go="learn">🗺️ Xem lộ trình HSK ${lvl}</button>`
+                : `<button type="button" class="btn btn-outline btn-sm" id="btn-dash-placement">🎯 Kiểm tra đầu vào</button>`
+            }
           </div>
         </div>
 

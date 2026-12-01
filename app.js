@@ -2737,6 +2737,7 @@
     }
 
     const boxSize = Math.min(target.clientWidth || 280, 280);
+    const isDark = document.documentElement.dataset.theme === 'dark';
     hwOutlineVisible = true;
     hwInstance = HanziWriter.create('hanzi-writer-target', char, {
       width: boxSize,
@@ -2745,10 +2746,10 @@
       showOutline: hwOutlineVisible,
       strokeAnimationSpeed: 1,
       delayBetweenStrokes: 180,
-      strokeColor: '#0f172a',
-      radicalColor: '#dc2626',
-      outlineColor: '#cbd5e1',
-      drawingColor: '#0d9488',
+      strokeColor: isDark ? '#f1f5f9' : '#0f172a',
+      radicalColor: isDark ? '#f87171' : '#dc2626',
+      outlineColor: isDark ? '#475569' : '#cbd5e1',
+      drawingColor: isDark ? '#2dd4bf' : '#0d9488',
       drawingWidth: 20,
       showHintAfterMisses: 2,
       highlightOnComplete: true,
@@ -5410,11 +5411,18 @@ Trả lời súc tích, dễ nhớ.`;
       const isDark = document.documentElement.dataset.theme === 'dark';
       const next = isDark ? 'light' : 'dark';
       document.documentElement.dataset.theme = next;
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) {
+        themeMeta.setAttribute('content', next === 'dark' ? '#0b1120' : '#dc2626');
+      }
       try {
         localStorage.setItem(THEME_KEY, next);
       } catch (_) {}
       if ($('btn-toggle-theme')) {
         $('btn-toggle-theme').textContent = next === 'dark' ? '☀️' : '🌙';
+      }
+      if (hwChars.length && hwChars[hwCharIndex] && $('hanzi-writer-target')) {
+        loadWritingChar(hwChars[hwCharIndex]);
       }
     });
     $('ai-role-selector')?.addEventListener('click', (e) => {
@@ -6298,6 +6306,10 @@ Trả lời súc tích, dễ nhớ.`;
       const savedTheme = localStorage.getItem(THEME_KEY);
       if (savedTheme === 'dark' || savedTheme === 'light') {
         document.documentElement.dataset.theme = savedTheme;
+        const themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta) {
+          themeMeta.setAttribute('content', savedTheme === 'dark' ? '#0b1120' : '#dc2626');
+        }
         if ($('btn-toggle-theme')) {
           $('btn-toggle-theme').textContent = savedTheme === 'dark' ? '☀️' : '🌙';
         }
