@@ -33,14 +33,14 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <link rel="stylesheet" href="style.css?v=16" />
-  <script src="core/data-loader.js?v=16" defer></script>
-  <script src="core/srs-engine.js?v=16" defer></script>
-  <script src="core/curriculum-engine.js?v=16" defer></script>
-  <script src="services/audio-service.js?v=16" defer></script>
-  <script src="services/ai-service.js?v=16" defer></script>
-  <script src="modules/platform-ui.js?v=16" defer></script>
-  <script src="app.js?v=16" defer></script>
+  <link rel="stylesheet" href="style.css?v=17" />
+  <script src="core/data-loader.js?v=17" defer></script>
+  <script src="core/srs-engine.js?v=17" defer></script>
+  <script src="core/curriculum-engine.js?v=17" defer></script>
+  <script src="services/audio-service.js?v=17" defer></script>
+  <script src="services/ai-service.js?v=17" defer></script>
+  <script src="modules/platform-ui.js?v=17" defer></script>
+  <script src="app.js?v=17" defer></script>
 </head>
 <body>
   <a href="#app-main-content" class="skip-to-content">Chuyển tới nội dung chính</a>
@@ -659,13 +659,19 @@
               <div class="fc-example-box">
                 <div class="fc-example-head">
                   <span class="fc-section-label">Ví dụ minh họa</span>
-                  <button type="button" id="btn-fc-speak-example" class="btn btn-outline btn-xs">
-                    🔊 Nghe câu
-                  </button>
+                  <div class="fc-example-actions">
+                    <button type="button" id="btn-fc-speak-example" class="btn btn-outline btn-xs">
+                      🔊 Nghe câu
+                    </button>
+                    <button type="button" id="btn-fc-report" class="btn btn-ghost btn-xs btn-report-flag" title="Báo lỗi học liệu">
+                      🚩 Báo lỗi
+                    </button>
+                  </div>
                 </div>
                 <p id="fc-back-example" class="fc-example-hanzi" lang="zh-CN">—</p>
                 <p id="fc-back-example-pinyin" class="fc-example-pinyin pinyin-toggleable">—</p>
                 <p id="fc-back-example-meaning" class="fc-example-meaning meaning-toggleable">—</p>
+                <div id="fc-back-examples-extra" class="fc-examples-extra"></div>
               </div>
 
               <div class="fc-radical-box">
@@ -1317,6 +1323,18 @@
           </div>
         </div>
 
+        <div class="offline-media-box" id="offline-media-box">
+          <div class="offline-media-head">
+            <strong>📦 Bộ nhớ đệm Âm thanh &amp; Nét chữ Offline</strong>
+            <span id="offline-media-stats" class="muted">Đang kiểm tra dung lượng...</span>
+          </div>
+          <p class="muted offline-media-hint">Âm thanh Pinyin Cấp 0 (~8 MB) chỉ được tải khi bạn bấm nút bên dưới, không tự tải ngầm gây đầy bộ nhớ.</p>
+          <div class="offline-media-actions">
+            <button type="button" id="btn-download-pinyin-pack" class="btn btn-primary btn-sm">📥 Tải gói Pinyin Cấp 0 Offline (~8 MB · lô 20)</button>
+            <button type="button" id="btn-clear-media-cache" class="btn btn-outline btn-sm">🗑️ Xóa bộ nhớ đệm Offline (giữ nguyên SRS)</button>
+          </div>
+          <div id="pinyin-dl-progress" class="pinyin-dl-progress" aria-live="polite"></div>
+        </div>
         <div id="offline-sync-indicator" class="hsk30-note" role="status">
           🌐 Trạng thái mạng: Trực tuyến · Sẵn sàng lưu ngoại tuyến (IndexedDB)
         </div>
@@ -1406,11 +1424,47 @@
       <div class="modal-body">
         <div class="admin-console-tabs" role="tablist">
           <button type="button" class="btn btn-sm btn-primary" data-admin-tab="reviews">📋 Duyệt học liệu AI</button>
+          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="reports">🚩 Báo lỗi nội dung</button>
           <button type="button" class="btn btn-sm btn-outline" data-admin-tab="cms">📚 Học liệu CMS (HSK 3.0)</button>
           <button type="button" class="btn btn-sm btn-outline" data-admin-tab="audit">🧾 Nhật ký Admin</button>
           <button type="button" class="btn btn-sm btn-outline" data-admin-tab="aiusage">🤖 Thống kê AI</button>
         </div>
         <div id="admin-console-body" class="admin-console-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Content Error Report Modal (R2a.3) -->
+  <div id="modal-content-report" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-cr-title">
+    <div class="modal-card modal-settings-card">
+      <div class="modal-header">
+        <h3 id="modal-cr-title">🚩 Báo lỗi học liệu</h3>
+        <button type="button" id="btn-close-cr-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="cr-item-summary" class="hsk30-note" style="margin-bottom:0.75rem;">Đang chọn mục học liệu...</div>
+        <div class="form-field">
+          <label for="cr-error-type">Loại sai sót phát hiện</label>
+          <select id="cr-error-type" class="form-select">
+            <option value="pinyin_tone">Sai Pinyin / Thanh điệu</option>
+            <option value="meaning">Sai nghĩa tiếng Việt / Từ loại</option>
+            <option value="example">Ví dụ câu chưa tự nhiên / lỗi ngữ pháp</option>
+            <option value="segments">Lỗi tách từ (segments) hoặc giải thích</option>
+            <option value="audio">Audio phát sai hoặc không phát được</option>
+            <option value="answer_key">Sai đáp án bài tập / đề thi</option>
+            <option value="source">Thiếu hoặc sai nguồn chuẩn</option>
+            <option value="other">Lỗi khác</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="cr-note">Mô tả chi tiết (tối đa 300 ký tự)</label>
+          <textarea id="cr-note" class="form-textarea" rows="3" maxlength="300" placeholder="Ví dụ: Âm đọc đúng phải là thanh 2 hoặc nghĩa câu ví dụ bị thiếu..."></textarea>
+        </div>
+        <div id="cr-status" class="auth-status-msg" role="status" aria-live="polite"></div>
+        <div class="modal-actions-row">
+          <button type="button" id="btn-cr-cancel" class="btn btn-outline btn-sm">Hủy</button>
+          <button type="button" id="btn-cr-submit" class="btn btn-primary btn-sm">📨 Gửi báo lỗi</button>
+        </div>
       </div>
     </div>
   </div>

@@ -745,7 +745,8 @@
       { id: 'tones', label: '🎵 4 Thanh điệu & Thanh nhẹ' },
       { id: 'initials', label: '🔤 21 Thanh mẫu' },
       { id: 'finals', label: '🗣️ 36 Vận mẫu' },
-      { id: 'sandhi_drill', label: `🎧 Biến điệu & Luyện nghe (${correctCount}/${drills.length})` },
+      { id: 'chart', label: `📊 Bảng ${Number(pyData.syllableCount) || 400} âm tiết` },
+      { id: 'sandhi_drill', label: `🎧 Biến điệu & ${drills.length} bài tập (${correctCount}/${drills.length})` },
     ];
 
     let bodyHtml = '';
@@ -755,7 +756,7 @@
           ${(pyData.tones || [])
             .map(
               (t) => `
-              <button type="button" class="tone-card" data-py-speak="${esc(t.sampleHanzi)}">
+              <button type="button" class="tone-card" data-py-audio="${esc(t.audioFile || '')}" data-py-speak="${esc(t.sampleHanzi)}">
                 <div class="tone-card-head">
                   <span class="pill-badge">${esc(t.name)}</span>
                   <span class="muted-meta">Cao độ: ${esc(t.contour)}</span>
@@ -784,7 +785,7 @@
                 ${(grp.items || [])
                   .map(
                     (it) => `
-                    <button type="button" class="pinyin-tile" data-py-speak="${esc(it.exampleHanzi)}">
+                    <button type="button" class="pinyin-tile" data-py-audio="${esc(it.audioFile || '')}" data-py-speak="${esc(it.exampleHanzi)}">
                       <div class="pinyin-tile-top">
                         <span class="pinyin-symbol">${esc(it.symbol)}</span>
                         <span class="pinyin-ex">${esc(it.examplePinyin)} · ${esc(it.exampleHanzi)} 🔊</span>
@@ -811,7 +812,7 @@
               ${(grp.items || [])
                 .map(
                   (it) => `
-                  <button type="button" class="pinyin-tile" data-py-speak="${esc(it.exampleHanzi)}">
+                  <button type="button" class="pinyin-tile" data-py-audio="${esc(it.audioFile || '')}" data-py-speak="${esc(it.exampleHanzi)}">
                     <div class="pinyin-tile-top">
                       <span class="pinyin-symbol">${esc(it.symbol)}</span>
                       <span class="pinyin-ex">${esc(it.examplePinyin)} · ${esc(it.exampleHanzi)} 🔊</span>
@@ -827,6 +828,33 @@
         `
         )
         .join('');
+    } else if (pinyinSection === 'chart') {
+      const groups = Array.isArray(pyData.syllableChart) ? pyData.syllableChart : [];
+      bodyHtml = `
+        <div class="hsk30-note">
+          🔊 Bấm trực tiếp từng âm tiết để nghe audio người bản ngữ thu âm sẵn (thanh 1). Tổng hợp <strong>${Number(pyData.syllableCount) || 400}</strong> âm tiết tiêu chuẩn GF0025-2021.
+        </div>
+        ${groups
+          .map(
+            (grp) => `
+            <div class="card pinyin-group-card">
+              <h3 class="section-heading">${esc(grp.label)} <span class="muted-meta">(${(grp.items || []).length} âm)</span></h3>
+              <div class="pinyin-chart-grid">
+                ${(grp.items || [])
+                  .map(
+                    (syl) => `
+                    <button type="button" class="pinyin-syllable-btn" data-py-audio="${esc(syl.audioFile || '')}" data-py-speak="${esc(syl.tone1 || syl.syllable)}" title="Nghe âm ${esc(syl.tone1 || syl.syllable)}">
+                      <span>${esc(syl.tone1 || syl.syllable)}</span>
+                    </button>
+                  `
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `
+          )
+          .join('')}
+      `;
     } else {
       const rulesHtml = (pyData.sandhiRules || [])
         .map(
@@ -839,7 +867,7 @@
               ${(r.examples || [])
                 .map(
                   (ex) => `
-                  <button type="button" class="sandhi-ex-btn" data-py-speak="${esc(ex.hanzi)}">
+                  <button type="button" class="sandhi-ex-btn" data-py-audio="${esc(ex.audioFile || '')}" data-py-speak="${esc(ex.hanzi)}">
                     <span lang="zh-CN">${esc(ex.hanzi)}</span> (${esc(ex.writtenPinyin)} → <strong>${esc(ex.spokenPinyin)}</strong>) · ${esc(ex.meaning)} 🔊
                   </button>
                 `
@@ -860,7 +888,7 @@
             <article class="card pinyin-drill-card">
               <div class="question-head">
                 <span class="pill-badge">Câu ${idx + 1}/${drills.length} · ${esc(d.category)}</span>
-                <button type="button" class="btn btn-outline btn-xs" data-py-speak="${esc(d.audioHanzi)}">
+                <button type="button" class="btn btn-outline btn-xs" data-py-audio="${esc(d.audioFile || '')}" data-py-speak="${esc(d.audioHanzi || '')}">
                   🔊 Nghe phát âm
                 </button>
               </div>
@@ -894,9 +922,9 @@
         <div class="card" style="padding:1rem; margin-bottom:0.85rem; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.6rem;">
           <div>
             <strong>🎧 Bài luyện nghe phân biệt âm &amp; thanh điệu (${answeredCount}/${drills.length} câu đã làm · Đúng ${correctCount})</strong>
-            <p class="muted-meta" style="margin:0.2rem 0 0;">Đạt từ 8/12 câu trở lên sẽ hoàn thành chứng nhận nền tảng Cấp 0 trên Lộ trình.</p>
+            <p class="muted-meta" style="margin:0.2rem 0 0;">Đạt từ 8/${drills.length} câu trở lên sẽ hoàn thành chứng nhận nền tảng Cấp 0 trên Lộ trình.</p>
           </div>
-          <button type="button" id="btn-py-reset-drill" class="btn btn-outline btn-sm">🔁 Làm lại 12 câu</button>
+          <button type="button" id="btn-py-reset-drill" class="btn btn-outline btn-sm">🔁 Làm lại ${drills.length} câu</button>
         </div>
         ${drillsHtml}
       `;
@@ -912,13 +940,15 @@
                 pinyinDone ? '✅ Đã hoàn thành Pinyin Cấp 0' : '🎯 Bấm vào từng thẻ để nghe'
               }</span>
             </div>
-            <h2 class="section-heading" style="margin:0;">Pinyin, 4 Thanh điệu &amp; Quy tắc Biến điệu (HSK 3.0)</h2>
+            <h2 class="section-heading" style="margin:0;">Pinyin, 4 Thanh điệu &amp; Bảng 400 Âm tiết (HSK 3.0)</h2>
             <p class="muted-meta" style="margin:0.25rem 0 0;">Nguồn: ${esc(pyData.source || 'HSK 3.0 (GF0025-2021)')}</p>
           </div>
-          <div style="display:flex; gap:0.4rem; align-items:center;">
+          <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
             <span class="muted-meta">Tốc độ:</span>
             <button type="button" class="btn ${pinyinSpeed === 1.0 ? 'btn-primary' : 'btn-outline'} btn-xs" data-py-speed="1">1.0x</button>
             <button type="button" class="btn ${pinyinSpeed === 0.75 ? 'btn-primary' : 'btn-outline'} btn-xs" data-py-speed="0.75">0.75x</button>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-py-download-offline">📥 Tải âm thanh Offline (~8 MB)</button>
+            <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="pinyin:${esc(pinyinSection)}:0">🚩 Báo lỗi</button>
           </div>
         </div>
         <div class="pinyin-subtabs" role="tablist" aria-label="Phần học Pinyin">
@@ -1630,12 +1660,15 @@
                     <span class="pill-badge">${esc(catNameMap[item.category] || item.category)}</span>
                     <span class="pill-badge">HSK ${Number(item.level) || 1}</span>
                   </div>
-                  <div style="display:flex;gap:0.35rem;">
+                  <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
                     <button type="button" class="btn ${isBookmarked ? 'btn-primary' : 'btn-outline'} btn-xs" data-kl-bookmark="${esc(item.id)}">
                       ${isBookmarked ? '⭐ Đã lưu' : '☆ Lưu'}
                     </button>
                     <button type="button" class="btn ${isRead ? 'btn-jade' : 'btn-outline'} btn-xs" data-kl-read="${esc(item.id)}">
                       ${isRead ? '✅ Đã đọc' : '○ Đánh dấu đọc'}
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="knowledge:${esc(item.id)}:${Number(item.level) || 1}" title="Báo lỗi mục kiến thức">
+                      🚩 Báo lỗi
                     </button>
                   </div>
                 </div>
@@ -1828,6 +1861,54 @@
                   )
                   .join('')
               : '<div class="admin-user-empty">Chưa có học liệu nào trong hàng đợi kiểm duyệt.</div>'
+          }
+        </div>
+      `;
+      return;
+    }
+
+    if (adminConsoleTab === 'reports') {
+      const filterStatus = window.__hskAdminReportFilter || 'open';
+      const res = await apiFetch(`/admin/content-reports?status=${encodeURIComponent(filterStatus)}`, { admin: true });
+      const reports = res?.ok ? res.data?.reports || [] : [];
+      const statuses = [
+        { id: 'open', label: 'Chờ xử lý' },
+        { id: 'triaged', label: 'Đang xem' },
+        { id: 'fixed', label: 'Đã sửa' },
+        { id: 'dismissed', label: 'Bỏ qua' },
+        { id: 'all', label: 'Tất cả' },
+      ];
+      body.innerHTML = `
+        <div class="admin-console-toolbar" style="flex-wrap:wrap;">
+          ${statuses
+            .map(
+              (st) =>
+                `<button type="button" class="btn ${filterStatus === st.id ? 'btn-primary' : 'btn-outline'} btn-xs" data-report-filter="${esc(st.id)}">${esc(st.label)}</button>`
+            )
+            .join('')}
+          <button type="button" class="btn btn-outline btn-xs" id="btn-admin-refresh-console">🔄 Làm mới</button>
+        </div>
+        <div class="admin-users-list">
+          ${
+            reports.length
+              ? reports
+                  .map(
+                    (r) => `
+                  <div class="admin-user-card">
+                    <div class="admin-user-top">
+                      <strong>[${esc(r.itemType)}] ${esc(r.itemId)} · HSK ${Number(r.level) || 0}</strong>
+                      <span class="pill-badge">${esc(r.status)} · ${esc(r.errorType)}</span>
+                    </div>
+                    <div class="muted-meta">${esc(r.note || 'Không có ghi chú')} · v${esc(r.contentVersion || '1.1.0')} · ${new Date(r.createdAt).toLocaleString('vi-VN')}</div>
+                    <div class="admin-user-actions">
+                      <button type="button" class="btn btn-outline btn-xs" data-report-status="${esc(r.id)}:triaged">🔎 Đang kiểm tra</button>
+                      <button type="button" class="btn btn-jade btn-xs" data-report-status="${esc(r.id)}:fixed">✅ Đã sửa</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-report-status="${esc(r.id)}:dismissed">✕ Bỏ qua</button>
+                    </div>
+                  </div>`
+                  )
+                  .join('')
+              : '<div class="admin-user-empty">Không có báo lỗi nội dung nào trong mục này.</div>'
           }
         </div>
       `;
@@ -2138,6 +2219,28 @@
       if (speedBtn) {
         pinyinSpeed = Number(speedBtn.dataset.pySpeed) || 1.0;
         renderPinyinPanel();
+        return;
+      }
+      if (e.target.closest('#btn-py-download-offline')) {
+        bridge.downloadPinyinOfflinePack?.();
+        return;
+      }
+      const audioBtn = e.target.closest('[data-py-audio]');
+      if (audioBtn) {
+        $('pinyin-lab-root')?.querySelectorAll('.is-playing-tone').forEach((el) => el.classList.remove('is-playing-tone'));
+        const url = audioBtn.dataset.pyAudio;
+        const fallback = audioBtn.dataset.pySpeak || '';
+        if (url && typeof bridge.playStaticAudio === 'function') {
+          bridge.playStaticAudio(url, {
+            rate: pinyinSpeed,
+            fallbackText: fallback,
+            onStart: () => audioBtn.classList.add('is-playing-tone'),
+            onEnd: () => audioBtn.classList.remove('is-playing-tone'),
+            onError: () => audioBtn.classList.remove('is-playing-tone'),
+          });
+        } else if (fallback) {
+          bridge.speakChinese(fallback, pinyinSpeed);
+        }
         return;
       }
       const speakBtn = e.target.closest('[data-py-speak]');
@@ -2709,6 +2812,26 @@
       }
       if (e.target.closest('#btn-admin-refresh-console')) {
         loadAdminConsoleTab(adminConsoleTab);
+        return;
+      }
+      const reportFilterBtn = e.target.closest('[data-report-filter]');
+      if (reportFilterBtn) {
+        window.__hskAdminReportFilter = reportFilterBtn.dataset.reportFilter || 'open';
+        loadAdminConsoleTab('reports');
+        return;
+      }
+      const reportStatusBtn = e.target.closest('[data-report-status]');
+      if (reportStatusBtn) {
+        const [id, nextStatus] = reportStatusBtn.dataset.reportStatus.split(':');
+        const res = await apiFetch(`/admin/content-reports/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          admin: true,
+          body: { status: nextStatus },
+        });
+        if (res?.ok) {
+          bridge.showToast(`Đã cập nhật báo lỗi sang trạng thái "${nextStatus}".`, 'success');
+        }
+        loadAdminConsoleTab('reports');
         return;
       }
       if (e.target.closest('#btn-admin-create-draft')) {

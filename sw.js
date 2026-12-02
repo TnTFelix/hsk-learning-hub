@@ -1,22 +1,37 @@
-/* Service Worker for HSK Learning & Practice Hub (Network-First + Lazy Pack Cache) */
-const CACHE_NAME = 'hsk-hub-shell-v16';
+/* Service Worker for HSK Learning & Practice Hub (R2a Network-First Shell + Bounded Media Caches) */
+const CACHE_NAME = 'hsk-hub-shell-v17';
+const AUDIO_CACHE_NAME = 'hsk-audio-v1';
+const STROKES_CACHE_NAME = 'hsk-hanzi-strokes-v1';
+const MAX_STROKE_ENTRIES = 600;
 const CORE_ASSETS = [
   './',
   './index.html',
-  './style.css?v=16',
-  './core/data-loader.js?v=16',
-  './core/srs-engine.js?v=16',
-  './core/curriculum-engine.js?v=16',
-  './services/audio-service.js?v=16',
-  './services/ai-service.js?v=16',
-  './modules/platform-ui.js?v=16',
-  './app.js?v=16',
+  './style.css?v=17',
+  './core/data-loader.js?v=17',
+  './core/srs-engine.js?v=17',
+  './core/curriculum-engine.js?v=17',
+  './services/audio-service.js?v=17',
+  './services/ai-service.js?v=17',
+  './modules/platform-ui.js?v=17',
+  './app.js?v=17',
   './data/hsk-meta.json',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png'
 ];
+
+async function trimCacheLru(cacheName, maxEntries) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length <= maxEntries) return;
+    const excess = keys.length - maxEntries;
+    for (let i = 0; i < excess; i += 1) {
+      await cache.delete(keys[i]);
+    }
+  } catch (_) {}
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -33,7 +48,16 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        Promise.all(
+          keys
+            .filter(
+              (k) =>
+                k !== CACHE_NAME &&
+                k !== AUDIO_CACHE_NAME &&
+                k !== STROKES_CACHE_NAME
+            )
+            .map((k) => caches.delete(k))
+        )
       )
       .then(() => self.clients.claim())
   );
@@ -44,7 +68,44 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+
+  // Runtime Cache 1: Hanzi Writer stroke JSON from jsDelivr CDN (bounded 600 entries LRU)
+  if (url.origin === 'https://cdn.jsdelivr.net' && url.pathname.includes('/hanzi-writer-data@')) {
+    event.respondWith(
+      caches.open(STROKES_CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const res = await fetch(request);
+        if (res && (res.status === 200 || res.type === 'cors')) {
+          cache.put(request, res.clone()).then(() => trimCacheLru(STROKES_CACHE_NAME, MAX_STROKE_ENTRIES));
+        }
+        return res;
+      })
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
+
+  // Runtime Cache 2: Static Pinyin/HSK audio assets (Cache-First, never preloaded on install)
+  if (url.pathname.includes('/assets/audio/')) {
+    event.respondWith(
+      caches.open(AUDIO_CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        try {
+          const res = await fetch(request);
+          if (res && res.status === 200) {
+            cache.put(request, res.clone()).catch(() => undefined);
+          }
+          return res;
+        } catch (_) {
+          return cached || Response.error();
+        }
+      })
+    );
+    return;
+  }
 
   event.respondWith(
     fetch(request)

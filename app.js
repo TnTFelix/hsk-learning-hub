@@ -778,6 +778,7 @@
     lastFocusBeforeDisplayModal = document.activeElement;
     applyAccessibilityUI(false);
     updateOfflineBanner();
+    refreshMediaOfflineStats();
     modal.classList.remove('hidden');
     setTimeout(() => $('btn-close-display-modal')?.focus(), 20);
   }
@@ -789,6 +790,188 @@
     if (lastFocusBeforeDisplayModal && typeof lastFocusBeforeDisplayModal.focus === 'function') {
       lastFocusBeforeDisplayModal.focus();
       lastFocusBeforeDisplayModal = null;
+    }
+  }
+
+  async function refreshMediaOfflineStats() {
+    const el = $('offline-media-stats');
+    if (!el || typeof DataLoader?.getOfflineStorageStats !== 'function') return;
+    try {
+      const stats = await DataLoader.getOfflineStorageStats();
+      const usageMb = stats.usageBytes ? (stats.usageBytes / (1024 * 1024)).toFixed(1) : '0.0';
+      const quotaMb = stats.quotaBytes ? Math.round(stats.quotaBytes / (1024 * 1024)) : null;
+      const quotaText = quotaTextLabel(usageMb, quotaMb);
+      el.textContent = `${stats.audioCount} audio · ${stats.strokeCount} nét chữ${quotaText}`;
+    } catch (_) {
+      el.textContent = 'Chưa có dữ liệu media cache';
+    }
+  }
+
+  function quotaTextLabel(usageMb, quotaMb) {
+    return quotaMb ? ` · Đã dùng ${usageMb} / ${quotaMb} MB` : '';
+  }
+
+  let isDownloadingPinyinPack = false;
+  async function handleDownloadPinyinOffline() {
+    if (isDownloadingPinyinPack) return;
+    if (typeof DataLoader?.downloadPinyinOfflinePack !== 'function') {
+      showToast('Chưa sẵn sàng bộ tải Offline.', 'error');
+      return;
+    }
+    if (navigator.onLine === false) {
+      showToast('Bạn đang ngoại tuyến. Hãy bật mạng để tải gói âm thanh Pinyin.', 'warning');
+      return;
+    }
+    isDownloadingPinyinPack = true;
+    const btnSettings = $('btn-download-pinyin-pack');
+    const btnLab = $('btn-py-download-offline');
+    const progressEl = $('pinyin-dl-progress');
+    if (btnSettings) btnSettings.disabled = true;
+    if (btnLab) btnLab.disabled = true;
+    if (progressEl) progressEl.textContent = '⏳ Đang kiểm tra danh sách âm thanh Pinyin Cấp 0...';
+
+    try {
+      const res = await DataLoader.downloadPinyinOfflinePack({
+        batchSize: 20,
+        onProgress: (info) => {
+          if (progressEl) {
+            const doneCount = info.completed ?? info.done ?? 0;
+            progressEl.textContent = `📥 Đã lưu ${doneCount}/${info.total} âm tiết (tải mới: ${info.downloaded}, có sẵn: ${info.skipped})...`;
+          }
+        },
+      });
+      if (progressEl) {
+        progressEl.textContent = `✅ Hoàn tất ${res.downloaded + res.skipped}/${res.total} file âm thanh Pinyin Cấp 0 (lỗi: ${res.failed}).`;
+      }
+      showToast(`Đã tải xong âm thanh Pinyin Offline (${res.downloaded + res.skipped}/${res.total})!`, 'success');
+      await refreshMediaOfflineStats();
+    } catch (err) {
+      if (progressEl) progressEl.textContent = `⚠️ Không hoàn tất tải: ${err?.message || 'Lỗi mạng'}`;
+      showToast(`Không thể tải gói Pinyin Offline: ${err?.message || 'Lỗi mạng'}`, 'error');
+    } finally {
+      isDownloadingPinyinPack = false;
+      if (btnSettings) btnSettings.disabled = false;
+      if (btnLab) btnLab.disabled = false;
+    }
+  }
+
+  async function handleClearMediaOfflineCache() {
+    if (typeof DataLoader?.clearMediaOfflineCaches !== 'function') return;
+    try {
+      const res = await DataLoader.clearMediaOfflineCaches();
+      const progressEl = $('pinyin-dl-progress');
+      if (progressEl) {
+        progressEl.textContent = res.cleared
+          ? '🗑️ Đã xóa bộ nhớ đệm âm thanh & nét chữ Offline (100% tiến độ SRS vẫn được giữ nguyên).'
+          : 'Bộ nhớ đệm media đang trống.';
+      }
+      await refreshMediaOfflineStats();
+      showToast('Đã xóa cache media Offline (giữ nguyên toàn bộ SRS & nhật ký học).', 'success');
+    } catch (_) {
+      showToast('Không thể xóa bộ nhớ đệm media.', 'error');
+    }
+  }
+
+  let activeReportTarget = null;
+  let lastFocusBeforeReportModal = null;
+
+  function openContentReportModal(info = {}) {
+    const modal = $('modal-content-report');
+    if (!modal) return;
+    lastFocusBeforeReportModal = document.activeElement;
+    activeReportTarget = {
+      itemType: String(info.itemType || 'vocab').trim(),
+      itemId: String(info.itemId || 'unknown').trim(),
+      level: Number(info.level) || Number(state.activeLevel) || 0,
+      title: String(info.title || info.itemId || '').trim(),
+    };
+    if ($('cr-item-summary')) {
+      $('cr-item-summary').textContent = `Mục đang chọn: [${activeReportTarget.itemType}] ${activeReportTarget.title || activeReportTarget.itemId} · HSK ${activeReportTarget.level}`;
+    }
+    if ($('cr-error-type')) $('cr-error-type').value = 'pinyin_tone';
+    if ($('cr-note')) $('cr-note').value = '';
+    if ($('cr-status')) {
+      $('cr-status').textContent = '';
+      $('cr-status').className = 'auth-status-msg';
+    }
+    modal.classList.remove('hidden');
+    setTimeout(() => $('cr-error-type')?.focus(), 20);
+  }
+
+  function closeContentReportModal() {
+    const modal = $('modal-content-report');
+    if (!modal || modal.classList.contains('hidden')) return;
+    modal.classList.add('hidden');
+    if (lastFocusBeforeReportModal && typeof lastFocusBeforeReportModal.focus === 'function') {
+      lastFocusBeforeReportModal.focus();
+      lastFocusBeforeReportModal = null;
+    }
+  }
+
+  async function submitContentReport() {
+    if (!activeReportTarget) return;
+    const errorType = $('cr-error-type')?.value || 'other';
+    const note = ($('cr-note')?.value || '').trim().slice(0, 300);
+    const statusEl = $('cr-status');
+    const submitBtn = $('btn-cr-submit');
+    const contentVersion = DataLoader?.getMeta?.()?.contentVersion || '1.1.0';
+
+    if (!userSession?.token) {
+      try {
+        const key = 'hsk_pending_reports_v1';
+        const prev = JSON.parse(localStorage.getItem(key) || '[]');
+        prev.push({ ...activeReportTarget, errorType, note, contentVersion, savedAt: Date.now() });
+        localStorage.setItem(key, JSON.stringify(prev.slice(-20)));
+      } catch (_) {}
+      if (statusEl) {
+        statusEl.textContent = 'Bạn đang học ở chế độ Khách. Báo lỗi đã được lưu nháp trên máy; hãy đăng nhập tài khoản để gửi về Ban biên tập.';
+        statusEl.className = 'auth-status-msg is-error';
+      }
+      showToast('Hãy đăng nhập tài khoản để gửi báo lỗi trực tiếp lên hệ thống.', 'info');
+      return;
+    }
+
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const res = await fetch(`${getEffectiveProxyUrl()}/user/content-reports`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userSession.token}`,
+        },
+        body: JSON.stringify({
+          itemType: activeReportTarget.itemType,
+          itemId: activeReportTarget.itemId,
+          level: activeReportTarget.level,
+          errorType,
+          note,
+          contentVersion,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 201 && json.ok) {
+        if (statusEl) {
+          statusEl.textContent = '✅ Cảm ơn bạn! Báo lỗi đã được ghi nhận vào hàng đợi rà soát.';
+          statusEl.className = 'auth-status-msg is-ok';
+        }
+        showToast('🚩 Đã gửi báo lỗi học liệu thành công!', 'success');
+        setTimeout(() => closeContentReportModal(), 700);
+        return;
+      }
+      const msg = json?.error?.message || `Không thể gửi báo lỗi (HTTP ${res.status}).`;
+      if (statusEl) {
+        statusEl.textContent = msg;
+        statusEl.className = 'auth-status-msg is-error';
+      }
+      showToast(msg, 'warning');
+    } catch (_) {
+      if (statusEl) {
+        statusEl.textContent = 'Mất kết nối mạng nên chưa thể gửi báo lỗi lúc này.';
+        statusEl.className = 'auth-status-msg is-error';
+      }
+      showToast('Không thể kết nối máy chủ để gửi báo lỗi.', 'error');
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   }
 
@@ -2678,6 +2861,10 @@
       if ($('fc-back-example')) $('fc-back-example').textContent = '';
       if ($('fc-back-example-pinyin')) $('fc-back-example-pinyin').textContent = '';
       if ($('fc-back-example-meaning')) $('fc-back-example-meaning').textContent = '';
+      if ($('fc-back-examples-extra')) $('fc-back-examples-extra').innerHTML = '';
+      if ($('btn-fc-report')) {
+        $('btn-fc-report').removeAttribute('data-report-item');
+      }
       if ($('fc-back-radical')) $('fc-back-radical').textContent = '';
     } else {
       const facet = $('fc-facet-select')?.value || 'meaning';
@@ -2717,6 +2904,28 @@
       }
       if ($('fc-back-example-meaning')) {
         $('fc-back-example-meaning').textContent = current.exampleMeaning || '';
+      }
+      if ($('fc-back-examples-extra')) {
+        const extraEx = Array.isArray(current.examples) ? current.examples.slice(1) : [];
+        $('fc-back-examples-extra').innerHTML = extraEx
+          .map(
+            (ex, idx) => `
+            <div class="fc-extra-ex-item">
+              <div class="fc-extra-ex-top">
+                <span class="fc-extra-ex-badge">Ví dụ ${idx + 2}</span>
+                <button type="button" class="btn-icon" data-speak="${escapeHtml(ex.hanzi)}" title="Nghe ví dụ ${idx + 2}">🔊</button>
+              </div>
+              <p class="fc-example-hanzi" lang="zh-CN">${escapeHtml(ex.hanzi || '')}</p>
+              <p class="fc-example-pinyin pinyin-toggleable">${escapeHtml(ex.pinyin || '')}</p>
+              <p class="fc-example-meaning meaning-toggleable">${escapeHtml(ex.meaning || '')}</p>
+            </div>
+          `
+          )
+          .join('');
+      }
+      if ($('btn-fc-report')) {
+        $('btn-fc-report').dataset.reportItem = `vocab:${current.id}:${state.activeLevel}`;
+        $('btn-fc-report').dataset.reportTitle = `${current.hanzi || ''} (${current.meaning || ''})`;
       }
       if ($('fc-back-radical')) {
         $('fc-back-radical').textContent = current.radicalTip
@@ -3160,6 +3369,9 @@
                   <button type="button" class="btn btn-sm btn-jade-soft" data-grammar-ai="${escapeHtml(g.id)}">
                     🤖 AI Giải thích thêm ví dụ
                   </button>
+                  <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="grammar:${escapeHtml(g.id)}:${state.activeLevel}" data-report-title="${escapeHtml(g.title)}">
+                    🚩 Báo lỗi
+                  </button>
                 </div>
                 <div class="ai-tutor-slot hidden" id="ai-grammar-slot-${escapeHtml(g.id)}"></div>
               </article>
@@ -3389,6 +3601,7 @@
               <div class="question-meta-row">
                 <span class="pill-badge">Câu ${num}</span>
                 <span class="pill-badge">${badge}</span>
+                <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="mock:${escapeHtml(q.id)}:${state.activeLevel}" data-report-title="Câu ${num} (${badge})">🚩</button>
               </div>
               <div class="exam-audio-bar">
                 <button type="button" class="btn btn-primary btn-sm" data-speak="${escapeHtml(q.audioText || '')}" data-rate="1">🔊 Nghe (1.0x)</button>
@@ -3415,6 +3628,7 @@
               <div class="question-meta-row">
                 <span class="pill-badge">Câu ${num}</span>
                 <span class="pill-badge">${badge}</span>
+                <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="mock:${escapeHtml(q.id)}:${state.activeLevel}" data-report-title="Câu ${num} (${badge})">🚩</button>
               </div>
               ${q.passage ? `<div class="question-passage">${escapeHtml(q.passage)}</div>` : ''}
               <p class="question-prompt">${escapeHtml(q.prompt)}</p>
@@ -3450,6 +3664,7 @@
               <div class="question-meta-row">
                 <span class="pill-badge">Câu ${num}</span>
                 <span class="pill-badge">${badge}</span>
+                <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="mock:${escapeHtml(q.id)}:${state.activeLevel}" data-report-title="Câu ${num} (${badge})">🚩</button>
               </div>
               <p class="question-prompt">${escapeHtml(q.prompt)}</p>
               <div class="word-order-zone">
@@ -3476,6 +3691,7 @@
             <div class="question-meta-row">
               <span class="pill-badge">Câu ${num}</span>
               <span class="pill-badge">${badge}</span>
+              <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="mock:${escapeHtml(q.id)}:${state.activeLevel}" data-report-title="Câu ${num} (${badge})">🚩</button>
             </div>
             <p class="question-prompt">${escapeHtml(q.prompt)}</p>
             <div class="keyword-list" id="kw-row-${escapeHtml(q.id)}">${kwBadges}</div>
@@ -3923,6 +4139,7 @@
         <div class="news-badges">
           <span class="pill-badge">${escapeHtml(article.category || 'Đọc hiểu')}</span>
           <span class="pill-badge">${escapeHtml(article.source || `HSK ${state.activeLevel}`)}</span>
+          <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="news:${escapeHtml(article.id)}:${state.activeLevel}" data-report-title="${escapeHtml(article.title)}">🚩 Báo lỗi</button>
         </div>
         <h2 class="news-article-title">${escapeHtml(article.title)}</h2>
         <div class="news-paragraph-pinyin pinyin-toggleable">${escapeHtml(article.titlePinyin || '')}</div>
@@ -5713,6 +5930,7 @@ Trả lời súc tích, dễ nhớ.`;
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       closeDisplaySettingsModal();
+      closeContentReportModal();
       closeUserAuthModal();
       closeApiModal();
       closeAdminUsersModal();
@@ -5722,11 +5940,31 @@ Trả lời súc tích, dễ nhớ.`;
       PlatformUI?.closeAdminConsoleModal?.();
     });
 
-    // R1.1 / R1.2 / R1.3: Display & Accessibility Modal, Auth Overlay Trigger & Onboarding Events
+    // R1.1 / R1.2 / R1.3 + R2a Offline Media & Content Report Modal Events
     $('btn-a11y-settings')?.addEventListener('click', openDisplaySettingsModal);
     $('btn-close-display-modal')?.addEventListener('click', closeDisplaySettingsModal);
     $('modal-display-settings')?.addEventListener('click', (e) => {
       if (e.target === $('modal-display-settings')) closeDisplaySettingsModal();
+    });
+    $('btn-download-pinyin-pack')?.addEventListener('click', handleDownloadPinyinOffline);
+    $('btn-clear-media-cache')?.addEventListener('click', handleClearMediaOfflineCache);
+    $('btn-close-cr-modal')?.addEventListener('click', closeContentReportModal);
+    $('btn-cr-cancel')?.addEventListener('click', closeContentReportModal);
+    $('modal-content-report')?.addEventListener('click', (e) => {
+      if (e.target === $('modal-content-report')) closeContentReportModal();
+    });
+    $('btn-cr-submit')?.addEventListener('click', submitContentReport);
+    document.addEventListener('click', (e) => {
+      const reportBtn = e.target.closest('[data-report-item]');
+      if (!reportBtn) return;
+      const parts = String(reportBtn.dataset.reportItem || '').split(':');
+      if (parts.length < 2) return;
+      openContentReportModal({
+        itemType: parts[0],
+        itemId: parts[1],
+        level: Number(parts[2]) || state.activeLevel,
+        title: reportBtn.dataset.reportTitle || parts[1],
+      });
     });
     $('display-font-scale-group')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-font-scale]');
@@ -5920,6 +6158,12 @@ Trả lời súc tích, dễ nhớ.`;
       e.stopPropagation();
       const cur = fcDeck[fcIndex];
       if (cur) speakChinese(cur.example || cur.hanzi, fcSpeed);
+    });
+    $('fc-back-examples-extra')?.addEventListener('click', (e) => {
+      const speakBtn = e.target.closest('[data-speak]');
+      if (!speakBtn) return;
+      e.stopPropagation();
+      speakChinese(speakBtn.dataset.speak, fcSpeed);
     });
     $('btn-fc-jump-write')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -6700,7 +6944,11 @@ Trả lời súc tích, dễ nhớ.`;
       renderDashboard: () => renderDashboard(),
       switchTab: (tab) => switchTab(tab),
       speakChinese: (txt, rate) => speakChinese(txt, rate),
+      playStaticAudio: (url, opts) => speechController.playStaticAudio(url, opts),
       stopSpeaking: () => stopSpeaking(),
+      downloadPinyinOfflinePack: () => handleDownloadPinyinOffline(),
+      clearMediaOfflineCaches: () => handleClearMediaOfflineCache(),
+      openContentReportModal: (info) => openContentReportModal(info),
       callGeminiJSON: (opts) => callGeminiJSON(opts),
       callGeminiText: (prompt) => callGeminiText(prompt),
       showToast: (msg, type) => showToast(msg, type),

@@ -17,6 +17,8 @@
   const IDB_NAME = 'hsk_hub_packs_v1';
   const IDB_VERSION = 1;
   const IDB_STORE = 'packs';
+  const AUDIO_CACHE_NAME = 'hsk-audio-v1';
+  const STROKES_CACHE_NAME = 'hsk-hanzi-strokes-v1';
   const PENDING_SYNC_KEY = 'hsk_hub_pending_sync_v1';
   const MAX_PENDING_ITEMS = 50;
 
@@ -393,6 +395,126 @@
     return { flushed: 0, remaining: queue.length };
   }
 
+  // --------------------------------------------------------------------------
+  // Media Offline Pack Downloader (Batches of 20) & Selective Cache Clear (R2a)
+  // --------------------------------------------------------------------------
+  async function getOfflineStorageStats() {
+    const cacheStorage = root && root.caches;
+    let audioCount = 0;
+    let strokeCount = 0;
+    if (cacheStorage && typeof cacheStorage.open === 'function') {
+      try {
+        const aCache = await cacheStorage.open(AUDIO_CACHE_NAME);
+        audioCount = (await aCache.keys()).length;
+      } catch (_) {}
+      try {
+        const sCache = await cacheStorage.open(STROKES_CACHE_NAME);
+        strokeCount = (await sCache.keys()).length;
+      } catch (_) {}
+    }
+    let usageBytes = null;
+    let quotaBytes = null;
+    const nav = root && root.navigator;
+    if (nav && nav.storage && typeof nav.storage.estimate === 'function') {
+      try {
+        const est = await nav.storage.estimate();
+        usageBytes = Number(est?.usage) || 0;
+        quotaBytes = Number(est?.quota) || 0;
+      } catch (_) {}
+    }
+    return { audioCount, strokeCount, usageBytes, quotaBytes };
+  }
+
+  async function downloadPinyinOfflinePack(opts = {}) {
+    const batchSize = Math.max(1, Math.min(20, Number(opts.batchSize) || 20));
+    const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
+    const fetcher = resolveFetch(opts.fetchFn);
+    if (!fetcher) throw new Error('Fetch API không khả dụng.');
+
+    let estimate = null;
+    const nav = root && root.navigator;
+    if (nav && nav.storage && typeof nav.storage.estimate === 'function') {
+      try {
+        estimate = await nav.storage.estimate();
+      } catch (_) {}
+    }
+
+    const manRes = await fetcher('assets/audio/pinyin/manifest.json', { cache: 'no-cache' });
+    if (!manRes || !manRes.ok) {
+      throw new Error('Không tải được danh mục audio Pinyin.');
+    }
+    const manifest = await manRes.json();
+    const files = Array.isArray(manifest?.files) ? manifest.files : [];
+    const total = files.length;
+    if (!total) return { total: 0, downloaded: 0, skipped: 0, failed: 0, estimate };
+
+    const needBytes = Number(manifest.totalBytes) || 8500000;
+    if (estimate && estimate.quota && estimate.usage !== undefined) {
+      const freeBytes = Math.max(0, Number(estimate.quota) - Number(estimate.usage));
+      if (freeBytes < needBytes * 1.1) {
+        throw new Error('Bộ nhớ thiết bị gần đầy, không đủ dung lượng tải gói audio (~8 MB).');
+      }
+    }
+
+    const cacheStorage = root && root.caches;
+    const cache = cacheStorage && typeof cacheStorage.open === 'function'
+      ? await cacheStorage.open(AUDIO_CACHE_NAME)
+      : null;
+
+    let downloaded = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    for (let i = 0; i < files.length; i += batchSize) {
+      const batch = files.slice(i, i + batchSize);
+      await Promise.all(
+        batch.map(async (fileUrl) => {
+          try {
+            if (cache) {
+              const existing = await cache.match(fileUrl);
+              if (existing) {
+                skipped += 1;
+                return;
+              }
+            }
+            const res = await fetcher(fileUrl);
+            if (res && res.ok) {
+              if (cache) await cache.put(fileUrl, res.clone());
+              downloaded += 1;
+            } else {
+              failed += 1;
+            }
+          } catch (_) {
+            failed += 1;
+          }
+        })
+      );
+      onProgress({
+        completed: Math.min(total, i + batch.length),
+        total,
+        downloaded,
+        skipped,
+        failed,
+      });
+    }
+
+    return { total, downloaded, skipped, failed, estimate };
+  }
+
+  async function clearMediaOfflineCaches() {
+    const cacheStorage = root && root.caches;
+    let cleared = [];
+    if (cacheStorage && typeof cacheStorage.delete === 'function') {
+      for (const name of [AUDIO_CACHE_NAME, STROKES_CACHE_NAME]) {
+        try {
+          const ok = await cacheStorage.delete(name);
+          if (ok) cleared.push(name);
+        } catch (_) {}
+      }
+    }
+    return { cleared, srsPreserved: true };
+  }
+
   function resetMemoryCachesForTest() {
     memoryPackStore.clear();
     inflightMap.clear();
@@ -402,6 +524,8 @@
 
   return {
     IDB_NAME,
+    AUDIO_CACHE_NAME,
+    STROKES_CACHE_NAME,
     PENDING_SYNC_KEY,
     hasLegacySrsKeys,
     loadMeta,
@@ -409,6 +533,9 @@
     ensurePinyinPack,
     ensureKnowledgePack,
     ensureLegacyVocabMap,
+    getOfflineStorageStats,
+    downloadPinyinOfflinePack,
+    clearMediaOfflineCaches,
     getPendingSyncQueue,
     enqueuePendingSync,
     clearPendingSyncQueue,

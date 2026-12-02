@@ -225,8 +225,59 @@
       }
     }
 
+    function playStaticAudio(url, opts = {}) {
+      const rate = Math.min(2.0, Math.max(0.5, Number(opts.rate) || 1.0));
+      const onStart = typeof opts.onStart === 'function' ? opts.onStart : null;
+      const onEnd = typeof opts.onEnd === 'function' ? opts.onEnd : null;
+      const onErrorCb = typeof opts.onError === 'function' ? opts.onError : null;
+      const fallbackText = String(opts.fallbackText || '').trim();
+      const AudioCtor = getAudioCtor();
+
+      if (!url || !AudioCtor) {
+        if (fallbackText) {
+          speakChinese(fallbackText, rate);
+        } else if (onErrorCb) {
+          onErrorCb(new Error('Audio API unavailable'));
+        }
+        return;
+      }
+
+      stopSpeaking();
+      ttsPlaySeq += 1;
+      const mySeq = ttsPlaySeq;
+
+      if (!ttsAudioEl) {
+        ttsAudioEl = new AudioCtor();
+        ttsAudioEl.preload = 'auto';
+      }
+
+      const handleFail = () => {
+        if (mySeq !== ttsPlaySeq) return;
+        if (fallbackText) {
+          speakChinese(fallbackText, rate);
+        } else {
+          if (onErrorCb) onErrorCb(new Error('Static audio failed'));
+          onError('Không thể phát tệp âm thanh Pinyin lúc này.');
+        }
+      };
+
+      ttsAudioEl.onended = () => {
+        if (mySeq === ttsPlaySeq && onEnd) onEnd();
+      };
+      ttsAudioEl.onerror = handleFail;
+      ttsAudioEl.src = url;
+      ttsAudioEl.playbackRate = rate;
+      if (onStart) onStart();
+
+      const p = typeof ttsAudioEl.play === 'function' ? ttsAudioEl.play() : null;
+      if (p && typeof p.catch === 'function') {
+        p.catch(handleFail);
+      }
+    }
+
     return {
       speakChinese,
+      playStaticAudio,
       stopSpeaking,
       playAudioTtsFallback,
     };

@@ -39,7 +39,7 @@ describe('R1 Lazy Data Packs, Compact Sync Payload & Offline Queue', () => {
 
   it('builds lossless JSON packs + extensible HSK 7-9 slot without HSK 7-9 data', () => {
     const meta = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data/hsk-meta.json'), 'utf8'));
-    assert.equal(meta.contentVersion, '1.0.0');
+    assert.equal(meta.contentVersion, '1.1.0');
     assert.equal(meta.packs['7-9'].path, 'data/packs/level-7-9.json');
     assert.equal(meta.packs['7-9'].status, 'planned_post_r6');
     assert.equal(fs.existsSync(path.join(ROOT_DIR, 'data/packs/level-7-9.json')), false);
@@ -47,18 +47,21 @@ describe('R1 Lazy Data Packs, Compact Sync Payload & Offline Queue', () => {
     let totalVocab = 0;
     for (const lvl of [1, 2, 3, 4, 5, 6]) {
       const pack = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, `data/packs/level-${lvl}.json`), 'utf8'));
-      assert.equal(pack.contentVersion, '1.0.0');
+      assert.equal(pack.contentVersion, '1.1.0');
       assert.equal(pack.level, lvl);
-      assert.equal(pack.data.vocab.length, legacyHsk.HSK_DEFAULT_DATA[lvl].vocab.length);
-      assert.equal(pack.data.grammar.length, legacyHsk.HSK_DEFAULT_DATA[lvl].grammar.length);
+      const expectedVocab = lvl === 1 ? 500 : legacyHsk.HSK_DEFAULT_DATA[lvl].vocab.length;
+      const expectedGrammar = lvl === 1 ? 48 : legacyHsk.HSK_DEFAULT_DATA[lvl].grammar.length;
+      assert.equal(pack.data.vocab.length, expectedVocab);
+      assert.equal(pack.data.grammar.length, expectedGrammar);
       totalVocab += pack.data.vocab.length;
     }
-    assert.equal(totalVocab, 651);
+    assert.equal(totalVocab, 895);
 
     const pyPack = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data/packs/level-0-pinyin.json'), 'utf8'));
     assert.equal(pyPack.data.tones.length, legacyPinyin.tones.length);
     assert.equal(pyPack.data.initialsGroups.length, legacyPinyin.initialsGroups.length);
     assert.equal(pyPack.data.finalsGroups.length, legacyPinyin.finalsGroups.length);
+    assert.ok(pyPack.data.drills.length >= 44);
     const knPack = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data/packs/knowledge.json'), 'utf8'));
     assert.equal(knPack.items.length, legacyKnowledge.length);
   });
@@ -170,8 +173,57 @@ describe('R1 Lazy Data Packs, Compact Sync Payload & Offline Queue', () => {
     };
 
     const meta = await DataLoader.loadMeta(offlineFetch);
-    assert.equal(meta.contentVersion, '1.0.0');
+    assert.equal(meta.contentVersion, '1.1.0');
     const lvl1 = await DataLoader.ensureLevelPack(1, offlineFetch);
-    assert.ok(Array.isArray(lvl1.vocab) && lvl1.vocab.length > 200);
+    assert.equal(lvl1.vocab.length, 500);
+  });
+
+  it('downloads Pinyin audio in batches of 20 and clears media caches without touching SRS state', async () => {
+    const fakeStore = new Map();
+    const fakeAudioCache = {
+      async match(k) { return fakeStore.get(k) || undefined; },
+      async put(k, v) { fakeStore.set(k, v); },
+      async keys() { return Array.from(fakeStore.keys()); },
+    };
+    const deletedCaches = [];
+    const origCaches = globalThis.caches;
+    globalThis.caches = {
+      async open(name) {
+        if (name === DataLoader.AUDIO_CACHE_NAME) return fakeAudioCache;
+        return { async keys() { return []; } };
+      },
+      async delete(name) {
+        deletedCaches.push(name);
+        if (name === DataLoader.AUDIO_CACHE_NAME) fakeStore.clear();
+        return true;
+      },
+    };
+    try {
+      const files = Array.from({ length: 45 }, (_, i) => `assets/audio/pinyin/s${i}.mp3`);
+      const batches = [];
+      const mockFetch = async (url) => {
+        if (url === 'assets/audio/pinyin/manifest.json') {
+          return { ok: true, status: 200, json: async () => ({ totalBytes: 500000, files }) };
+        }
+        return { ok: true, status: 200, clone() { return { url }; } };
+      };
+      const res = await DataLoader.downloadPinyinOfflinePack({
+        batchSize: 20,
+        fetchFn: mockFetch,
+        onProgress: (p) => batches.push(p.completed),
+      });
+      assert.equal(res.total, 45);
+      assert.equal(res.downloaded, 45);
+      assert.deepEqual(batches, [20, 40, 45]);
+      assert.equal(fakeStore.size, 45);
+
+      const cleared = await DataLoader.clearMediaOfflineCaches();
+      assert.equal(cleared.srsPreserved, true);
+      assert.ok(deletedCaches.includes(DataLoader.AUDIO_CACHE_NAME));
+      assert.ok(deletedCaches.includes(DataLoader.STROKES_CACHE_NAME));
+      assert.equal(fakeStore.size, 0);
+    } finally {
+      globalThis.caches = origCaches;
+    }
   });
 });

@@ -5318,3 +5318,158 @@ button.ob-start-card:hover {
     padding: 1rem;
   }
 }
+
+/* ============================================================================
+   R2a: Pinyin 400-Syllable Chart, Flashcard Multi-Examples, Offline Media & Flag
+   ============================================================================ */
+.fc-example-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.fc-examples-extra {
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.fc-extra-ex-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.fc-extra-ex-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.fc-extra-ex-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--teal);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.pinyin-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+}
+
+.pinyin-syllable-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0.35rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.94rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.pinyin-syllable-btn:hover {
+  border-color: var(--teal);
+  background: var(--surface-subtle);
+  transform: translateY(-1px);
+}
+
+.is-playing-tone {
+  border-color: var(--teal) !important;
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.25);
+  animation: tonePulse 0.65s ease-in-out infinite alternate;
+}
+
+@keyframes tonePulse {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.035);
+  }
+}
+
+.offline-media-box {
+  margin-top: 0.9rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 12px);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.offline-media-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.offline-media-hint {
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+.offline-media-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.pinyin-dl-progress {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--teal);
+}
+
+.btn-report-flag {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+}
+
+.btn-report-flag:hover {
+  color: var(--text);
+  border-color: var(--accent, #dc2626);
+  background: var(--surface-subtle);
+}
+
+.modal-actions-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 600px) {
+  .pinyin-chart-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-playing-tone {
+    animation: none;
+  }
+  .pinyin-syllable-btn {
+    transition: none;
+  }
+}
