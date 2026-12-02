@@ -476,6 +476,9 @@
       dailyGoalCards: Math.max(10, Math.round(dailyMinutes)),
       weeklyGoalDays: weeklyDays,
       learningFocus: focus,
+      ageGroup: state.profile?.ageGroup || 'beginner',
+      fontScale: state.profile?.fontScale || 'normal',
+      simpleMode: Boolean(state.profile?.simpleMode),
       onboardingCompleted: true,
       updatedAt: Date.now(),
     };
@@ -728,7 +731,7 @@
     if (!rootEl || !bridge) return;
     const pyData = root.HSK_PINYIN_DATA;
     if (!pyData) {
-      rootEl.innerHTML = '<div class="card"><p>Chưa tải được dữ liệu Pinyin.</p></div>';
+      rootEl.innerHTML = '<div class="skeleton-card card"><div class="skeleton-line"></div><div class="skeleton-line short"></div><p class="muted-meta" style="margin-top:0.5rem;">Đang tải gói dữ liệu Pinyin Cấp 0...</p></div>';
       return;
     }
 
@@ -1354,7 +1357,7 @@
     if (!rootEl || !bridge || !root.HSKCore) return;
 
     const state = bridge.getState();
-    const analytics = root.HSKCore.computeSkillAnalytics(state, root.HSK_DEFAULT_DATA);
+    const analytics = root.HSKCore.computeSkillAnalytics(state, root.HSK_DEFAULT_DATA || {});
     const maxAct = Math.max(1, ...analytics.daysSeries.map((d) => d.activity || d.cards || 0));
 
     const skillBars = [
@@ -1384,10 +1387,11 @@
         const stdLine = std
           ? `<div class="muted-meta">Chuẩn HSK 3.0: ${std.targetVocab} từ · ${std.targetHanzi} chữ Hán</div>`
           : '';
+        const packBadge = lp.unloaded ? ' <span class="muted-meta">(chưa mở cấp)</span>' : '';
         return `
         <div class="matrix-level-card ${lp.level === analytics.activeLevel ? 'is-current' : ''}">
           <div class="daily-goal-head">
-            <strong>HSK ${lp.level}</strong>
+            <strong>HSK ${lp.level}${packBadge}</strong>
             <span>${lp.pct}%</span>
           </div>
           <div class="progress-track">
@@ -1543,6 +1547,10 @@
     const bookmarks = state.libraryBookmarks || {};
     const readMap = state.libraryRead || {};
     const baseItems = Array.isArray(root.HSK_KNOWLEDGE_DATA) ? root.HSK_KNOWLEDGE_DATA : [];
+    if (!root.HSK_KNOWLEDGE_DATA) {
+      rootEl.innerHTML = '<div class="skeleton-card card"><div class="skeleton-line"></div><div class="skeleton-line short"></div><p class="muted-meta" style="margin-top:0.5rem;">Đang tải Thư viện Kiến thức...</p></div>';
+      return;
+    }
     const seenIds = new Set(baseItems.map((i) => i.id));
     const merged = [
       ...baseItems,
@@ -2085,14 +2093,20 @@
       }
       if (e.target.closest('#btn-apply-placement-level')) {
         const state = bridge.getState();
-        if (placementResult?.recommendedLevel) {
-          state.activeLevel = placementResult.recommendedLevel;
-        }
-        bridge.saveState();
-        bridge.renderAll();
+        const targetLvl = placementResult?.recommendedLevel || state.activeLevel;
         closePlacementModal();
-        bridge.switchTab('learn');
-        bridge.showToast(`Đã chuyển sang lộ trình HSK ${state.activeLevel}!`, 'success');
+        if (bridge.setLevel) {
+          Promise.resolve(bridge.setLevel(targetLvl)).then(() => {
+            bridge.switchTab('learn');
+            bridge.showToast(`Đã chuyển sang lộ trình HSK ${targetLvl}!`, 'success');
+          });
+        } else {
+          state.activeLevel = targetLvl;
+          bridge.saveState();
+          bridge.renderAll();
+          bridge.switchTab('learn');
+          bridge.showToast(`Đã chuyển sang lộ trình HSK ${targetLvl}!`, 'success');
+        }
         return;
       }
       if (e.target.closest('#btn-retry-placement')) {
@@ -2565,7 +2579,7 @@
       slot.innerHTML = '<div class="skeleton-card"><div class="skeleton-line"></div><div class="skeleton-line short"></div></div>';
       try {
         const state = bridge.getState();
-        const analytics = root.HSKCore.computeSkillAnalytics(state, root.HSK_DEFAULT_DATA);
+        const analytics = root.HSKCore.computeSkillAnalytics(state, root.HSK_DEFAULT_DATA || {});
         const prompt = root.HSKAiService.buildStudyCoachPrompt(state.activeLevel, analytics);
         const raw = await bridge.callGeminiJSON({ prompt, useGrounding: false, feature: 'study_coach' });
         const check = root.HSKAiService.validateAiOutput('studyCoach', raw);

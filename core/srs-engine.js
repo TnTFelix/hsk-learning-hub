@@ -41,6 +41,9 @@
       dailyGoalCards: 20,
       weeklyGoalDays: 5,
       learningFocus: 'balanced',
+      ageGroup: 'beginner',
+      fontScale: 'normal',
+      simpleMode: false,
       onboardingCompleted: false,
       updatedAt: 0,
     };
@@ -96,6 +99,13 @@
       )
         ? raw.learningFocus
         : base.learningFocus,
+      ageGroup: ['beginner', 'student', 'exam', 'senior_work'].includes(raw.ageGroup)
+        ? raw.ageGroup
+        : base.ageGroup,
+      fontScale: ['normal', 'large', 'xlarge', 'hanzi-large'].includes(raw.fontScale)
+        ? raw.fontScale
+        : base.fontScale,
+      simpleMode: Boolean(raw.simpleMode),
       onboardingCompleted: Boolean(raw.onboardingCompleted),
       updatedAt: Number(raw.updatedAt) || 0,
     };
@@ -131,11 +141,63 @@
     return Object.fromEntries(entries.map(([k, ts]) => [k, Number(ts)]));
   }
 
+  const COMPACT_LEVELS = ['forgot', 'vague', 'mastered'];
+
+  function unpackCompactSrsRecord(arr) {
+    if (!Array.isArray(arr) || arr.length < 5) return null;
+    const lvlIdx = Number(arr[0]);
+    const level = COMPACT_LEVELS[lvlIdx] || (COMPACT_LEVELS.includes(arr[0]) ? arr[0] : 'mastered');
+    const intervalDays = Number(arr[1]) || 0;
+    const nextReview = Number(arr[2]) || 0;
+    const lapses = Number(arr[3]) || 0;
+    const lastRated = Number(arr[4]) || 0;
+    const easeFactor = arr.length > 5 ? Number(arr[5]) || 2.5 : 2.5;
+    const reviewsCount = arr.length > 6 ? Number(arr[6]) || 1 : 1;
+    const facetIdx = arr.length > 7 ? Number(arr[7]) : 0;
+    const lastFacet = SRS_FACETS[facetIdx] || (SRS_FACETS.includes(arr[7]) ? arr[7] : 'meaning');
+    const stage = level === 'forgot' ? 'hard' : intervalDays >= 7 ? 'mastered' : level === 'vague' ? 'learning' : 'reviewing';
+    return {
+      level,
+      intervalDays,
+      nextReview,
+      lapses,
+      lastRated,
+      easeFactor,
+      reviewsCount,
+      stage,
+      lastFacet,
+      facets: {
+        [lastFacet]: { rating: level, lastRated, count: reviewsCount },
+      },
+    };
+  }
+
+  function packCompactSrsMap(srsMap) {
+    const packed = {};
+    Object.entries(srsMap || {}).forEach(([k, v]) => {
+      if (!v || typeof v !== 'object') return;
+      const lvlIdx = Math.max(0, COMPACT_LEVELS.indexOf(v.level));
+      const facetIdx = Math.max(0, SRS_FACETS.indexOf(v.lastFacet || 'meaning'));
+      packed[k] = [
+        lvlIdx,
+        Number(v.intervalDays) || 0,
+        Math.round(Number(v.nextReview) || 0),
+        Number(v.lapses) || 0,
+        Math.round(Number(v.lastRated) || 0),
+        Number(v.easeFactor) || 2.5,
+        Number(v.reviewsCount) || 1,
+        facetIdx,
+      ];
+    });
+    return packed;
+  }
+
   function migrateSrsRecords(rawSrs, legacyIdMap) {
     if (!rawSrs || typeof rawSrs !== 'object' || Array.isArray(rawSrs)) return {};
     const map = resolveLegacyIdMap(legacyIdMap);
     const out = {};
-    Object.entries(rawSrs).forEach(([k, v]) => {
+    Object.entries(rawSrs).forEach(([k, rawVal]) => {
+      const v = Array.isArray(rawVal) ? unpackCompactSrsRecord(rawVal) : rawVal;
       if (!v || typeof v !== 'object') return;
       const targetKey = map[k] || k;
       const prev = out[targetKey];
@@ -255,8 +317,9 @@
       journals: Array.isArray(parsed.journals)
         ? parsed.journals
             .filter((j) => j && typeof j === 'object' && String(j.text || '').trim())
-            .slice(0, 60)
+            .slice(0, 100)
         : [],
+      srsFormat: 'full',
       updatedAt: Number(parsed.updatedAt) || 0,
     };
   }
@@ -576,6 +639,8 @@
 
   function prepareCloudSyncPayload(srcState, legacyIdMap) {
     const clean = normalizeStateObject(JSON.parse(JSON.stringify(srcState || {})), legacyIdMap);
+    delete clean.srsFormat;
+    const TARGET_BYTES = 148000;
     const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
     const byteLen = (obj) => {
       const str = JSON.stringify(obj);
@@ -593,10 +658,32 @@
     };
 
     trimChats(12);
-    if (byteLen(clean) > 220000) trimChats(4);
-    if (byteLen(clean) > 220000) clean.chatSessions = {};
-    if (byteLen(clean) > 220000 && Array.isArray(clean.mistakes) && clean.mistakes.length > 150) {
-      clean.mistakes = clean.mistakes.slice(0, 150);
+    if (byteLen(clean) > TARGET_BYTES) trimChats(4);
+    if (byteLen(clean) > TARGET_BYTES) clean.chatSessions = {};
+    if (byteLen(clean) > TARGET_BYTES && Array.isArray(clean.journals) && clean.journals.length > 20) {
+      clean.journals = clean.journals.slice(0, 20).map((j) => ({
+        ...j,
+        text: String(j.text || '').slice(0, 140),
+      }));
+    }
+    if (byteLen(clean) > TARGET_BYTES && Array.isArray(clean.mistakes) && clean.mistakes.length > 100) {
+      clean.mistakes = clean.mistakes.slice(0, 100);
+    }
+    if (byteLen(clean) > TARGET_BYTES && clean.srs && Object.keys(clean.srs).length > 0) {
+      clean.srs = packCompactSrsMap(clean.srs);
+      clean.srsFormat = 'compact-v1';
+    }
+    if (byteLen(clean) > TARGET_BYTES && Array.isArray(clean.journals) && clean.journals.length > 5) {
+      clean.journals = clean.journals.slice(0, 5);
+    }
+    if (byteLen(clean) > TARGET_BYTES && Array.isArray(clean.mistakes) && clean.mistakes.length > 50) {
+      clean.mistakes = clean.mistakes.slice(0, 50);
+    }
+    if (byteLen(clean) > TARGET_BYTES && clean.customContent) {
+      Object.keys(clean.customContent).forEach((k) => {
+        const bucket = clean.customContent[k];
+        if (bucket && Array.isArray(bucket.news)) bucket.news = bucket.news.slice(-5);
+      });
     }
     return clean;
   }
@@ -765,14 +852,24 @@
     const dataMap = allData || (root && root.HSK_DEFAULT_DATA) || {};
     const curLevelData = dataMap[activeLvl] || { vocab: [], grammar: [] };
 
+    const summaryMap = (root && root.HSK_LEVEL_SUMMARY) || {};
     const levelProgress = [1, 2, 3, 4, 5, 6].map((lvl) => {
-      const bucket = dataMap[lvl] || { vocab: [], grammar: [] };
-      const vTotal = Array.isArray(bucket.vocab) ? bucket.vocab.length : 0;
-      const gTotal = Array.isArray(bucket.grammar) ? bucket.grammar.length : 0;
-      const vMastered = vTotal ? bucket.vocab.filter((v) => st.srs?.[v.id]?.level === 'mastered').length : 0;
-      const gMastered = gTotal ? bucket.grammar.filter((g) => Boolean(st.masteredGrammar?.[g.id])).length : 0;
+      const bucket = dataMap[lvl];
+      const hasLoadedBucket = Boolean(bucket && Array.isArray(bucket.vocab));
+      const summary = summaryMap[lvl] || {};
+      const vTotal = hasLoadedBucket ? bucket.vocab.length : Number(summary.actualVocabCount) || 0;
+      const gTotal = hasLoadedBucket
+        ? (Array.isArray(bucket.grammar) ? bucket.grammar.length : 0)
+        : Number(summary.actualGrammarCount) || 0;
+      const prefix = `hsk${lvl}-`;
+      const vMastered = hasLoadedBucket
+        ? bucket.vocab.filter((v) => st.srs?.[v.id]?.level === 'mastered').length
+        : Object.entries(st.srs || {}).filter(([id, rec]) => id.startsWith(prefix) && rec?.level === 'mastered').length;
+      const gMastered = hasLoadedBucket
+        ? (Array.isArray(bucket.grammar) ? bucket.grammar.filter((g) => Boolean(st.masteredGrammar?.[g.id])).length : 0)
+        : Object.entries(st.masteredGrammar || {}).filter(([id, val]) => Boolean(val) && id.startsWith(prefix)).length;
       const pct = vTotal + gTotal ? Math.round(((vMastered + gMastered) / (vTotal + gTotal)) * 100) : 0;
-      return { level: lvl, vMastered, vTotal, gMastered, gTotal, pct };
+      return { level: lvl, vMastered, vTotal, gMastered, gTotal, pct, unloaded: !hasLoadedBucket };
     });
 
     const curSummary = levelProgress.find((x) => x.level === activeLvl) || { vMastered: 0, vTotal: 0, gMastered: 0, gTotal: 0 };

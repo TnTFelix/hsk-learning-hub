@@ -7,6 +7,7 @@
 
   const Core = globalThis.HSKCore;
   const AudioSvc = globalThis.HSKAudio;
+  const DataLoader = globalThis.HSKDataLoader || null;
   const PlatformUI = globalThis.HSKPlatformUI || null;
   const AiSvc = globalThis.HSKAiService || null;
   if (!Core || !AudioSvc) {
@@ -16,11 +17,17 @@
   const STATE_KEY = 'hsk_hub_state_v1';
   const GUEST_STATE_KEY = 'hsk_hub_state_guest_v1';
   const GUEST_MODE_KEY = 'hsk_hub_guest_mode_v1';
+  const A11Y_PREFS_KEY = 'hsk_hub_a11y_v1';
   const API_CONFIG_KEY = 'hsk_hub_api_config_v1';
   const ADMIN_SESSION_KEY = 'hsk_hub_admin_session_v1';
   const USER_SESSION_KEY = 'hsk_hub_user_session_v1';
   const THEME_KEY = 'hsk_hub_theme_v1';
+  const FONT_SCALES = ['normal', 'large', 'xlarge', 'hanzi-large'];
   let activeAiRole = 'partner';
+  let authOverlayRequested = false;
+  let onboardingStep = 1;
+  let lastFocusBeforeDisplayModal = null;
+  let lastFocusBeforeAuthModal = null;
   let isGuestMode = (() => {
     try {
       return sessionStorage.getItem(GUEST_MODE_KEY) === '1';
@@ -28,6 +35,10 @@
       return false;
     }
   })();
+
+  function getLegacyIdMap() {
+    return globalThis.HSK_LEGACY_VOCAB_ID_MAP || null;
+  }
   const DEFAULT_PROXY_URL = 'https://hsk-gemini-proxy.ngcthnh-trn1628.workers.dev';
   const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
   const FALLBACK_GEMINI_MODELS = [
@@ -492,11 +503,11 @@
   }
 
   function migrateSrsRecords(rawSrs) {
-    return Core.migrateSrsRecords(rawSrs, HSK_LEGACY_VOCAB_ID_MAP);
+    return Core.migrateSrsRecords(rawSrs, getLegacyIdMap());
   }
 
   function normalizeStateObject(parsed) {
-    return Core.normalizeStateObject(parsed, HSK_LEGACY_VOCAB_ID_MAP);
+    return Core.normalizeStateObject(parsed, getLegacyIdMap());
   }
 
   function loadState(keyOverride) {
@@ -519,7 +530,16 @@
       }
       localStorage.setItem(getActiveStateKey(), JSON.stringify(state));
       if (!skipCloudSync && userSession?.token && userSession?.user?.role !== 'admin') {
-        scheduleCloudProgressSync();
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          DataLoader?.enqueuePendingSync({
+            type: 'progress_sync',
+            updatedAt: state.updatedAt,
+            level: state.activeLevel,
+          });
+          updateOfflineBanner();
+        } else {
+          scheduleCloudProgressSync();
+        }
       }
     } catch (e) {
       showToast('Không thể lưu dữ liệu vào trình duyệt (bộ nhớ đầy).', 'error');
@@ -531,11 +551,11 @@
   }
 
   function mergeLearningStates(localRaw, remoteRaw) {
-    return Core.mergeLearningStates(localRaw, remoteRaw, HSK_LEGACY_VOCAB_ID_MAP);
+    return Core.mergeLearningStates(localRaw, remoteRaw, getLegacyIdMap());
   }
 
   function prepareCloudSyncPayload(srcState) {
-    return Core.prepareCloudSyncPayload(srcState, HSK_LEGACY_VOCAB_ID_MAP);
+    return Core.prepareCloudSyncPayload(srcState, getLegacyIdMap());
   }
 
   function loadApiConfig() {
@@ -642,14 +662,213 @@
     } catch (_) {}
   }
 
+  // --------------------------------------------------------------------------
+  // R1.2 & R1.3: Accessibility Preferences, Offline Banner & 3-Step Onboarding
+  // --------------------------------------------------------------------------
+  function loadA11yPrefs() {
+    try {
+      const raw = localStorage.getItem(A11Y_PREFS_KEY);
+      if (!raw) return { fontScale: 'normal', simpleMode: false, ageGroup: 'beginner' };
+      const parsed = JSON.parse(raw);
+      return {
+        fontScale: FONT_SCALES.includes(parsed?.fontScale) ? parsed.fontScale : 'normal',
+        simpleMode: Boolean(parsed?.simpleMode),
+        ageGroup: ['beginner', 'student', 'exam', 'senior_work'].includes(parsed?.ageGroup)
+          ? parsed.ageGroup
+          : 'beginner',
+      };
+    } catch (_) {
+      return { fontScale: 'normal', simpleMode: false, ageGroup: 'beginner' };
+    }
+  }
+
+  function saveA11yPrefs(prefs) {
+    try {
+      localStorage.setItem(A11Y_PREFS_KEY, JSON.stringify(prefs));
+    } catch (_) {}
+  }
+
+  function applyAccessibilityUI(syncFromProfile = false) {
+    const saved = loadA11yPrefs();
+    const prof = state.profile || {};
+    const fontScale = syncFromProfile && FONT_SCALES.includes(prof.fontScale) ? prof.fontScale : saved.fontScale;
+    const simpleMode = syncFromProfile && typeof prof.simpleMode === 'boolean' ? prof.simpleMode : saved.simpleMode;
+    const ageGroup = syncFromProfile && prof.ageGroup ? prof.ageGroup : saved.ageGroup;
+
+    document.documentElement.dataset.fontScale = fontScale;
+    document.body.classList.toggle('mode-simple', Boolean(simpleMode));
+
+    if (state.profile) {
+      state.profile.fontScale = fontScale;
+      state.profile.simpleMode = Boolean(simpleMode);
+      state.profile.ageGroup = ageGroup;
+    }
+
+    document.querySelectorAll('[data-font-scale]').forEach((btn) => {
+      const active = btn.dataset.fontScale === fontScale;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    if ($('toggle-simple-mode')) $('toggle-simple-mode').checked = Boolean(simpleMode);
+    if ($('ob-simple-mode-checkbox')) $('ob-simple-mode-checkbox').checked = Boolean(simpleMode);
+    if ($('select-age-group')) $('select-age-group').value = ageGroup;
+
+    document.querySelectorAll('[data-ob-age]').forEach((btn) => {
+      const selected = btn.dataset.obAge === ageGroup;
+      btn.classList.toggle('selected', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    });
+
+    const tabLabels = simpleMode
+      ? { learn: '🗺️ Bài học', flashcards: '🃏 Học từ mới', analytics: '📊 Kết quả' }
+      : { learn: '🗺️ Lộ trình', flashcards: '🃏 Từ vựng & SRS', analytics: '📊 Tiến độ' };
+    Object.entries(tabLabels).forEach(([tabKey, text]) => {
+      const btn = document.querySelector(`#main-tabs [data-tab="${tabKey}"]`);
+      if (btn) btn.textContent = text;
+    });
+    const dueOpt = document.querySelector('#fc-mode-select option[value="due"]');
+    if (dueOpt) {
+      dueOpt.textContent = simpleMode ? 'Ôn bài hôm nay' : 'Cần ôn hôm nay (SRS)';
+    }
+  }
+
+  function updateA11ySettings(patch, persistProfile = true) {
+    const cur = loadA11yPrefs();
+    const next = {
+      fontScale: FONT_SCALES.includes(patch.fontScale) ? patch.fontScale : cur.fontScale,
+      simpleMode: typeof patch.simpleMode === 'boolean' ? patch.simpleMode : cur.simpleMode,
+      ageGroup: ['beginner', 'student', 'exam', 'senior_work'].includes(patch.ageGroup)
+        ? patch.ageGroup
+        : cur.ageGroup,
+    };
+    saveA11yPrefs(next);
+    if (state.profile) {
+      state.profile.fontScale = next.fontScale;
+      state.profile.simpleMode = next.simpleMode;
+      state.profile.ageGroup = next.ageGroup;
+      state.profile.updatedAt = Date.now();
+    }
+    applyAccessibilityUI(false);
+    if (persistProfile) saveState();
+  }
+
+  function updateOfflineBanner() {
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const pendingCount = DataLoader?.getPendingSyncQueue?.().length || 0;
+    const banner = $('offline-status-banner');
+    if (banner) {
+      banner.classList.toggle('hidden', !isOffline);
+    }
+    const indicator = $('offline-sync-indicator');
+    if (indicator) {
+      if (isOffline) {
+        indicator.textContent = `📡 Đang ngoại tuyến (Offline) · Đã lưu cục bộ${pendingCount ? ` (${pendingCount} mục chờ đồng bộ)` : ''}`;
+      } else {
+        indicator.textContent = pendingCount
+          ? `🌐 Đang trực tuyến · Đang đồng bộ ${pendingCount} thay đổi ngoại tuyến...`
+          : '🌐 Trạng thái mạng: Trực tuyến · Sẵn sàng lưu ngoại tuyến (IndexedDB)';
+      }
+    }
+  }
+
+  function openDisplaySettingsModal() {
+    const modal = $('modal-display-settings');
+    if (!modal) return;
+    lastFocusBeforeDisplayModal = document.activeElement;
+    applyAccessibilityUI(false);
+    updateOfflineBanner();
+    modal.classList.remove('hidden');
+    setTimeout(() => $('btn-close-display-modal')?.focus(), 20);
+  }
+
+  function closeDisplaySettingsModal() {
+    const modal = $('modal-display-settings');
+    if (!modal || modal.classList.contains('hidden')) return;
+    modal.classList.add('hidden');
+    if (lastFocusBeforeDisplayModal && typeof lastFocusBeforeDisplayModal.focus === 'function') {
+      lastFocusBeforeDisplayModal.focus();
+      lastFocusBeforeDisplayModal = null;
+    }
+  }
+
+  function goOnboardingStep(step) {
+    const target = Math.min(3, Math.max(1, Number(step) || 1));
+    onboardingStep = target;
+    [1, 2, 3].forEach((n) => {
+      const panel = $(`ob-step-${n}`);
+      if (panel) {
+        panel.classList.toggle('hidden', n !== target);
+        panel.classList.toggle('is-active', n === target);
+      }
+      const pill = document.querySelector(`[data-ob-indicator="${n}"]`);
+      if (pill) pill.classList.toggle('active', n <= target);
+    });
+    const bar = document.querySelector('.onboarding-progress');
+    if (bar) bar.setAttribute('aria-valuenow', String(target));
+  }
+
+  function showOnboarding(force = false) {
+    if (force && state.profile) {
+      state.profile.onboardingCompleted = false;
+    }
+    authOverlayRequested = false;
+    goOnboardingStep(1);
+    applyAccessibilityUI(false);
+    applyAuthGate();
+  }
+
+  async function finishOnboarding({ startTarget = 'dashboard', level = null } = {}) {
+    if (!isAuthenticated() && !isGuestMode) {
+      setGuestMode(true);
+    }
+    authOverlayRequested = false;
+    state.profile = {
+      ...(state.profile || Core.getDefaultProfile()),
+      onboardingCompleted: true,
+      updatedAt: Date.now(),
+    };
+    const targetLvl = [1, 2, 3, 4, 5, 6].includes(Number(level)) ? Number(level) : state.activeLevel || 1;
+    state.activeLevel = targetLvl;
+    saveState();
+    applyAuthGate();
+    await DataLoader?.ensureLevelPack?.(targetLvl).catch(() => null);
+    if (startTarget === 'pinyin') {
+      await DataLoader?.ensurePinyinPack?.().catch(() => null);
+    }
+    renderAll();
+    if (startTarget === 'pinyin') {
+      switchTab('pinyin');
+    } else if (startTarget === 'placement') {
+      switchTab('dashboard');
+      PlatformUI?.openPlacementModal?.();
+    } else if (startTarget === 'learn') {
+      switchTab('learn');
+    } else {
+      switchTab('dashboard');
+    }
+    showToast('Chào mừng! Bạn đã sẵn sàng học cùng HSK Hub.', 'success');
+  }
+
   function applyAuthGate() {
     const authed = isAuthenticated();
-    const guestActive = !authed && isGuestMode;
-    const locked = !authed && !guestActive;
+    if (!authed && !isGuestMode) {
+      setGuestMode(true);
+    }
+    const locked = !authed && authOverlayRequested;
+    const showOb = !authed && !authOverlayRequested && !Boolean(state.profile?.onboardingCompleted);
+    const guestActive = !authed && !locked && !showOb;
+
     document.body.classList.toggle('auth-locked', locked);
+    document.body.classList.toggle('onboarding-active', showOb);
     document.body.classList.toggle('mode-guest', guestActive);
+
+    const obScreen = $('onboarding-screen');
+    if (obScreen) obScreen.classList.toggle('hidden', !showOb);
+
     const guestBanner = $('guest-trial-banner');
     if (guestBanner) guestBanner.classList.toggle('hidden', !guestActive);
+
     if (locked) {
       if ($('input-login-password')) $('input-login-password').value = '';
       if ($('panel-auth-register')?.classList.contains('hidden')) {
@@ -714,17 +933,20 @@
   }
 
   function enterGuestTrialMode() {
+    authOverlayRequested = false;
     setGuestMode(true);
     state = loadState();
     applyRoleUI();
     applyAuthUI();
+    applyAccessibilityUI(true);
     renderAll();
     updateAiQuotaBadge({ hidden: true });
     showToast('Đã vào chế độ Học thử! Bạn có thể làm Kiểm tra đầu vào hoặc học ngay.', 'info');
   }
 
   function exitGuestTrialToAuth(tab = 'register') {
-    setGuestMode(false);
+    closeUserAuthModal();
+    authOverlayRequested = true;
     applyAuthGate();
     updateAiQuotaBadge({ hidden: true });
     switchAuthTab(tab);
@@ -840,18 +1062,25 @@
 
   function applyAuthUI() {
     const loggedIn = isUserLoggedIn();
+    const admin = isAdmin();
     const btn = $('btn-user-auth');
     if (btn) {
-      btn.classList.toggle('is-logged-in', loggedIn);
-      if (loggedIn) {
+      btn.classList.toggle('is-logged-in', loggedIn || admin);
+      if (admin) {
+        btn.textContent = '🛡️ Admin';
+        btn.title = 'Tài khoản quản trị & công cụ học tập';
+      } else if (loggedIn) {
         const label = userSession.user.displayName || userSession.user.username;
         btn.textContent = `👤 ${label}`;
         btn.title = `Tài khoản: @${userSession.user.username} (bấm để xem hoặc đồng bộ)`;
       } else {
         btn.textContent = '👤 Tài khoản';
-        btn.title = 'Thông tin tài khoản học tập';
+        btn.title = 'Đăng nhập đồng bộ và công cụ học tập';
       }
     }
+
+    $('guest-account-panel')?.classList.toggle('hidden', loggedIn || admin);
+    $('user-account-profile')?.classList.toggle('hidden', !loggedIn);
 
     if (loggedIn) {
       const display = userSession.user.displayName || userSession.user.username;
@@ -900,12 +1129,9 @@
   }
 
   function openUserAuthModal() {
-    if (!isUserLoggedIn()) {
-      exitGuestTrialToAuth('login');
-      return;
-    }
     const modal = $('modal-user-auth');
     if (!modal) return;
+    lastFocusBeforeAuthModal = document.activeElement;
     if ($('change-pass-status')) {
       $('change-pass-status').textContent = '';
       $('change-pass-status').className = 'api-test-status';
@@ -913,11 +1139,17 @@
     $('panel-change-password')?.classList.add('hidden');
     applyAuthUI();
     modal.classList.remove('hidden');
+    setTimeout(() => $('btn-close-user-auth-modal')?.focus(), 20);
   }
 
   function closeUserAuthModal() {
     const modal = $('modal-user-auth');
-    if (modal) modal.classList.add('hidden');
+    if (!modal || modal.classList.contains('hidden')) return;
+    modal.classList.add('hidden');
+    if (lastFocusBeforeAuthModal && typeof lastFocusBeforeAuthModal.focus === 'function') {
+      lastFocusBeforeAuthModal.focus();
+      lastFocusBeforeAuthModal = null;
+    }
   }
 
   function scheduleCloudProgressSync() {
@@ -986,6 +1218,8 @@
           state = merged;
           saveState(true);
           lastCloudSyncAt = data.updatedAt || Date.now();
+          await DataLoader?.ensureLevelPack?.(state.activeLevel).catch(() => null);
+          applyAccessibilityUI(true);
           applyAuthUI();
           renderAll();
           if (mergedStr !== remoteStr) {
@@ -995,6 +1229,8 @@
           state = remoteNormalized;
           saveState(true);
           lastCloudSyncAt = data.updatedAt || Date.now();
+          await DataLoader?.ensureLevelPack?.(state.activeLevel).catch(() => null);
+          applyAccessibilityUI(true);
           applyAuthUI();
           renderAll();
         }
@@ -1094,6 +1330,7 @@
 
       if (data.role === 'admin') {
         clearUserSession();
+        authOverlayRequested = false;
         setGuestMode(false);
         saveAdminSession({ token: data.token, expiresAt: data.expiresAt });
         currentRole = 'admin';
@@ -1112,6 +1349,7 @@
       }
 
       clearAdminSession();
+      authOverlayRequested = false;
       setGuestMode(false);
       currentRole = 'user';
       saveUserSession({
@@ -1122,8 +1360,10 @@
       state = loadState();
       applyRoleUI();
       applyAuthUI();
+      applyAccessibilityUI(true);
       refreshAiQuotaBadge();
       loadUserV3Extensions();
+      await DataLoader?.ensureLevelPack?.(state.activeLevel).catch(() => null);
       renderAll();
       await pullCloudProgress({ uploadLocalIfCloudEmpty: false });
       if ($('input-login-password')) $('input-login-password').value = '';
@@ -1197,6 +1437,7 @@
       }
 
       clearAdminSession();
+      authOverlayRequested = false;
       const guestSnapshot = isGuestMode ? loadState(GUEST_STATE_KEY) : null;
       setGuestMode(false);
       currentRole = 'user';
@@ -1208,7 +1449,7 @@
       const baseState = loadState();
       state =
         guestSnapshot && Core.hasMeaningfulProgress(guestSnapshot)
-          ? Core.mergeLearningStates(baseState, guestSnapshot, HSK_LEGACY_VOCAB_ID_MAP)
+          ? Core.mergeLearningStates(baseState, guestSnapshot, getLegacyIdMap())
           : baseState;
       try {
         localStorage.removeItem(GUEST_STATE_KEY);
@@ -2016,7 +2257,7 @@
           const merged = Core.mergeLearningStates(
             state,
             { journals: jData.journals },
-            HSK_LEGACY_VOCAB_ID_MAP
+            getLegacyIdMap()
           );
           state.journals = merged.journals;
           changed = true;
@@ -2045,7 +2286,8 @@
 
   function getLevelData(level) {
     const cms = getCmsBucket(level);
-    const base0 = (typeof HSK_DEFAULT_DATA !== 'undefined' && HSK_DEFAULT_DATA[level]) || null;
+    const defaultMap = globalThis.HSK_DEFAULT_DATA || {};
+    const base0 = defaultMap[level] || null;
     const base = base0
       ? {
           ...base0,
@@ -2156,6 +2398,11 @@
       streakBadge.title = state.streak?.lastStudyDate
         ? `Học gần nhất: ${state.streak.lastStudyDate}`
         : 'Hãy hoàn thành 1 thẻ hoặc bài tập để tính chuỗi ngày học!';
+    }
+
+    const headerSelect = $('header-level-select');
+    if (headerSelect) {
+      headerSelect.value = String(state.activeLevel || 1);
     }
 
     const dot = $('api-status-dot');
@@ -2323,8 +2570,22 @@
       renderChatPanel();
     } else if (resolvedPanel === 'pinyin') {
       PlatformUI?.renderPinyinPanel?.();
+      if (!globalThis.HSK_PINYIN_DATA && DataLoader?.ensurePinyinPack) {
+        DataLoader.ensurePinyinPack()
+          .then(() => {
+            if (activeTab === 'pinyin') PlatformUI?.renderPinyinPanel?.();
+          })
+          .catch(() => {});
+      }
     } else if (resolvedPanel === 'library') {
       PlatformUI?.renderKnowledgeLibraryPanel?.();
+      if (!globalThis.HSK_KNOWLEDGE_DATA && DataLoader?.ensureKnowledgePack) {
+        DataLoader.ensureKnowledgePack()
+          .then(() => {
+            if (activeTab === 'library') PlatformUI?.renderKnowledgeLibraryPanel?.();
+          })
+          .catch(() => {});
+      }
     } else if (
       resolvedPanel === 'dashboard' ||
       resolvedPanel === 'learn' ||
@@ -4348,7 +4609,7 @@ Trả về JSON đúng cấu trúc sau:
             role: activeAiRole,
             userMessage: text,
             level: lvl,
-            analytics: Core.computeSkillAnalytics(state, HSK_DEFAULT_DATA),
+            analytics: Core.computeSkillAnalytics(state, globalThis.HSK_DEFAULT_DATA || {}),
             mistakes: state.mistakes || [],
             gapDays: Core.computeRecoveryPlan ? Core.computeRecoveryPlan(state, getLevelData(lvl)).gapDays : 0,
           })
@@ -5451,6 +5712,7 @@ Trả lời súc tích, dễ nhớ.`;
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
+      closeDisplaySettingsModal();
       closeUserAuthModal();
       closeApiModal();
       closeAdminUsersModal();
@@ -5458,6 +5720,86 @@ Trả lời súc tích, dễ nhớ.`;
       PlatformUI?.closeUnitModal?.();
       PlatformUI?.closeNotificationsModal?.();
       PlatformUI?.closeAdminConsoleModal?.();
+    });
+
+    // R1.1 / R1.2 / R1.3: Display & Accessibility Modal, Auth Overlay Trigger & Onboarding Events
+    $('btn-a11y-settings')?.addEventListener('click', openDisplaySettingsModal);
+    $('btn-close-display-modal')?.addEventListener('click', closeDisplaySettingsModal);
+    $('modal-display-settings')?.addEventListener('click', (e) => {
+      if (e.target === $('modal-display-settings')) closeDisplaySettingsModal();
+    });
+    $('display-font-scale-group')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-font-scale]');
+      if (!btn) return;
+      updateA11ySettings({ fontScale: btn.dataset.fontScale });
+    });
+    $('toggle-simple-mode')?.addEventListener('change', (e) => {
+      updateA11ySettings({ simpleMode: Boolean(e.target.checked) });
+    });
+    $('select-age-group')?.addEventListener('change', (e) => {
+      updateA11ySettings({ ageGroup: e.target.value });
+    });
+    $('btn-open-auth-overlay')?.addEventListener('click', () => exitGuestTrialToAuth('login'));
+    $('btn-reopen-onboarding')?.addEventListener('click', () => {
+      closeUserAuthModal();
+      showOnboarding(true);
+    });
+
+    // Onboarding 3-Step Flow
+    $('btn-ob-open-login')?.addEventListener('click', () => exitGuestTrialToAuth('login'));
+    $('btn-ob-skip')?.addEventListener('click', () => finishOnboarding({ startTarget: 'dashboard' }));
+    $('onboarding-screen')?.addEventListener('click', (e) => {
+      const ageBtn = e.target.closest('[data-ob-age]');
+      if (ageBtn) {
+        const age = ageBtn.dataset.obAge || 'beginner';
+        const patch = { ageGroup: age };
+        if (age === 'student') {
+          patch.simpleMode = true;
+          patch.fontScale = 'large';
+        } else if (age === 'senior_work') {
+          patch.simpleMode = true;
+          patch.fontScale = 'xlarge';
+        } else if (age === 'exam') {
+          patch.simpleMode = false;
+          patch.fontScale = 'normal';
+        }
+        updateA11ySettings(patch, false);
+        return;
+      }
+      const startBtn = e.target.closest('[data-ob-start]');
+      if (startBtn) {
+        finishOnboarding({ startTarget: startBtn.dataset.obStart, level: 1 });
+        return;
+      }
+      const lvlBtn = e.target.closest('[data-ob-level]');
+      if (lvlBtn) {
+        finishOnboarding({ startTarget: 'learn', level: Number(lvlBtn.dataset.obLevel) || 1 });
+        return;
+      }
+      const fontBtn = e.target.closest('#ob-step-3 [data-font-scale]');
+      if (fontBtn) {
+        updateA11ySettings({ fontScale: fontBtn.dataset.fontScale }, false);
+      }
+    });
+    $('ob-simple-mode-checkbox')?.addEventListener('change', (e) => {
+      updateA11ySettings({ simpleMode: Boolean(e.target.checked) }, false);
+    });
+    $('btn-ob-next-1')?.addEventListener('click', () => goOnboardingStep(2));
+    $('btn-ob-back-2')?.addEventListener('click', () => goOnboardingStep(1));
+    $('btn-ob-to-step3')?.addEventListener('click', () => goOnboardingStep(3));
+    $('btn-ob-back-3')?.addEventListener('click', () => goOnboardingStep(2));
+    $('btn-ob-finish')?.addEventListener('click', () =>
+      finishOnboarding({ startTarget: 'learn', level: state.activeLevel || 1 })
+    );
+
+    window.addEventListener('offline', () => {
+      updateOfflineBanner();
+    });
+    window.addEventListener('online', () => {
+      updateOfflineBanner();
+      if (isUserLoggedIn()) {
+        DataLoader?.flushPendingSync?.(() => pushCloudProgress(true))?.then(() => updateOfflineBanner());
+      }
     });
 
     $('btn-close-api-modal')?.addEventListener('click', closeApiModal);
@@ -5489,13 +5831,12 @@ Trả lời súc tích, dễ nhớ.`;
       showToast('Đã đặt lại cấu hình Proxy mặc định.', 'info');
     });
 
-    // Level Switcher
-    $('level-switcher')?.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-level]');
-      if (!btn) return;
-      const lvl = Number(btn.dataset.level);
-      if (![1, 2, 3, 4, 5, 6].includes(lvl) || lvl === state.activeLevel) return;
-      state.activeLevel = lvl;
+    // Level Switcher (Header Select + Dashboard Pills)
+    async function switchActiveLevel(lvl) {
+      const target = Number(lvl);
+      if (![1, 2, 3, 4, 5, 6].includes(target)) return;
+      if (target === state.activeLevel && globalThis.HSK_DEFAULT_DATA?.[target]) return;
+      state.activeLevel = target;
       state.activeTopic = 'all';
       fcIndex = 0;
       hwWord = null;
@@ -5505,8 +5846,21 @@ Trả lời súc tích, dễ nhớ.`;
       stopChatReflexTimer();
       stopSpeaking();
       saveState();
+      await DataLoader?.ensureLevelPack?.(target).catch(() => null);
       renderAll();
+    }
+
+    $('header-level-select')?.addEventListener('change', (e) => {
+      switchActiveLevel(Number(e.target.value));
     });
+
+    $('level-switcher')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-level]');
+      if (!btn) return;
+      switchActiveLevel(Number(btn.dataset.level));
+    });
+
+    bindLevelSwitcherRef = switchActiveLevel;
 
     // Topic Filter Bar
     $('topic-filter-bar')?.addEventListener('click', (e) => {
@@ -6299,9 +6653,11 @@ Trả lời súc tích, dễ nhớ.`;
   }
 
   // --------------------------------------------------------------------------
-  // Bootstrap
+  // Bootstrap (Async Lazy Data Loader + R1 Accessibility & Onboarding)
   // --------------------------------------------------------------------------
-  function init() {
+  let bindLevelSwitcherRef = null;
+
+  async function init() {
     try {
       const savedTheme = localStorage.getItem(THEME_KEY);
       if (savedTheme === 'dark' || savedTheme === 'light') {
@@ -6315,16 +6671,31 @@ Trả lời súc tích, dễ nhớ.`;
         }
       }
     } catch (_) {}
+
+    // Apply Accessibility & Gate immediately before async fetch to prevent FOUC
+    applyAccessibilityUI(false);
     if (adminSession && adminSession.token && Number(adminSession.expiresAt) > Date.now()) {
       currentRole = 'admin';
     }
     applyRoleUI();
+    applyAuthGate();
+
+    await DataLoader?.loadMeta?.().catch(() => null);
+    if (DataLoader?.hasLegacySrsKeys?.(state?.srs)) {
+      await DataLoader.ensureLegacyVocabMap().catch(() => null);
+      state = loadState();
+    }
+    await DataLoader?.ensureLevelPack?.(state.activeLevel || 1).catch(() => null);
+
+    applyRoleUI();
     applyAuthUI();
+    applyAccessibilityUI(Boolean(state.profile?.onboardingCompleted || isUserLoggedIn()));
     bindEvents();
     PlatformUI?.init({
       getState: () => state,
       saveState: (skip) => saveState(skip),
       getLevelData: (lvl) => getLevelData(lvl),
+      setLevel: (lvl) => (bindLevelSwitcherRef ? bindLevelSwitcherRef(lvl) : Promise.resolve()),
       renderAll: () => renderAll(),
       renderDashboard: () => renderDashboard(),
       switchTab: (tab) => switchTab(tab),
@@ -6346,6 +6717,7 @@ Trả lời súc tích, dễ nhớ.`;
     renderAll();
     switchTab('dashboard');
     showMockView('lobby');
+    updateOfflineBanner();
     loadPublishedCmsContent();
     loadPublishedKnowledgeContent();
     verifyStoredAdminSession();

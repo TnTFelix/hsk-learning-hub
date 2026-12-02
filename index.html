@@ -33,18 +33,16 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <link rel="stylesheet" href="style.css?v=15" />
-  <script src="data/hsk-data.js?v=15" defer></script>
-  <script src="data/pinyin-data.js?v=15" defer></script>
-  <script src="data/knowledge-data.js?v=15" defer></script>
-  <script src="core/srs-engine.js?v=15" defer></script>
-  <script src="core/curriculum-engine.js?v=15" defer></script>
-  <script src="services/audio-service.js?v=15" defer></script>
-  <script src="services/ai-service.js?v=15" defer></script>
-  <script src="modules/platform-ui.js?v=15" defer></script>
-  <script src="app.js?v=15" defer></script>
+  <link rel="stylesheet" href="style.css?v=16" />
+  <script src="core/data-loader.js?v=16" defer></script>
+  <script src="core/srs-engine.js?v=16" defer></script>
+  <script src="core/curriculum-engine.js?v=16" defer></script>
+  <script src="services/audio-service.js?v=16" defer></script>
+  <script src="services/ai-service.js?v=16" defer></script>
+  <script src="modules/platform-ui.js?v=16" defer></script>
+  <script src="app.js?v=16" defer></script>
 </head>
-<body class="auth-locked">
+<body>
   <a href="#app-main-content" class="skip-to-content">Chuyển tới nội dung chính</a>
   <section id="auth-gate-screen" class="auth-gate-screen" aria-label="Đăng nhập hoặc đăng ký tài khoản">
     <div class="auth-gate-inner">
@@ -195,48 +193,166 @@
     </div>
   </section>
 
+  <!-- Frictionless 3-Step Onboarding (R1.2) -->
+  <section id="onboarding-screen" class="onboarding-screen hidden" aria-label="Bắt đầu học cùng HSK Hub">
+    <div class="onboarding-shell">
+      <div class="onboarding-topbar">
+        <div class="brand">
+          <span class="brand-mark" lang="zh-CN" aria-hidden="true">汉</span>
+          <div class="brand-text">
+            <strong class="brand-title">HSK Hub</strong>
+            <span class="brand-subtitle">Tự học tiếng Trung · Cấp 0 → HSK 6</span>
+          </div>
+        </div>
+        <div class="onboarding-top-actions">
+          <button type="button" id="btn-ob-open-login" class="btn btn-outline btn-sm">
+            👤 Đăng nhập
+          </button>
+          <button type="button" id="btn-ob-skip" class="btn btn-ghost btn-sm">
+            Bỏ qua →
+          </button>
+        </div>
+      </div>
+
+      <div class="onboarding-progress" role="progressbar" aria-valuemin="1" aria-valuemax="3" aria-valuenow="1">
+        <span class="ob-step-pill active" data-ob-indicator="1">1. Hồ sơ &amp; Độ tuổi</span>
+        <span class="ob-step-pill" data-ob-indicator="2">2. Chọn điểm bắt đầu</span>
+        <span class="ob-step-pill" data-ob-indicator="3">3. Hiển thị dễ đọc</span>
+      </div>
+
+      <div class="onboarding-card card">
+        <!-- Step 1 -->
+        <div id="ob-step-1" class="ob-step-panel is-active">
+          <h2>Chào mừng đến với HSK Hub! Bạn thuộc nhóm người học nào?</h2>
+          <p class="muted-meta">Học liệu cốt lõi miễn phí 100%, lưu tiến độ ngay trên thiết bị kể cả khi mất Internet.</p>
+          <div class="ob-choice-grid" role="group" aria-label="Chọn nhóm người học">
+            <button type="button" class="ob-choice-card" data-ob-age="beginner">
+              <span class="ob-choice-icon" aria-hidden="true">🌱</span>
+              <strong>Mới từ số 0</strong>
+              <span>Chưa biết tiếng Trung, cần học phát âm Pinyin và từ cơ bản</span>
+            </button>
+            <button type="button" class="ob-choice-card" data-ob-age="student">
+              <span class="ob-choice-icon" aria-hidden="true">🎒</span>
+              <strong>Học sinh / Thiếu nhi</strong>
+              <span>Giao diện gọn nhẹ, ít thuật ngữ phức tạp, chữ dễ nhìn</span>
+            </button>
+            <button type="button" class="ob-choice-card" data-ob-age="exam">
+              <span class="ob-choice-icon" aria-hidden="true">🎓</span>
+              <strong>Sinh viên luyện thi HSK</strong>
+              <span>Ôn SRS đa chiều, đề thi thử HSK 1–6 &amp; sổ lỗi sai</span>
+            </button>
+            <button type="button" class="ob-choice-card" data-ob-age="senior_work">
+              <span class="ob-choice-icon" aria-hidden="true">👓</span>
+              <strong>Người đi làm / Lớn tuổi</strong>
+              <span>Cỡ chữ lớn rõ nét, giao tiếp thực tế &amp; hướng dẫn đơn giản</span>
+            </button>
+          </div>
+          <div class="ob-step-footer">
+            <button type="button" id="btn-ob-next-1" class="btn btn-primary">
+              Tiếp tục →
+            </button>
+          </div>
+        </div>
+
+        <!-- Step 2 -->
+        <div id="ob-step-2" class="ob-step-panel hidden">
+          <h2>Bạn muốn bắt đầu từ đâu?</h2>
+          <p class="muted-meta">Chọn một lộ trình để vào bài học đầu tiên ngay lập tức.</p>
+          <div class="ob-start-grid">
+            <button type="button" class="ob-start-card" data-ob-start="pinyin">
+              <span class="ob-choice-icon" aria-hidden="true">🔤</span>
+              <div>
+                <strong>Học từ số 0 (Pinyin &amp; Thanh điệu)</strong>
+                <span class="muted-meta">Làm quen 21 thanh mẫu, 36 vận mẫu và 4 thanh điệu</span>
+              </div>
+            </button>
+            <button type="button" class="ob-start-card" data-ob-start="placement">
+              <span class="ob-choice-icon" aria-hidden="true">🎯</span>
+              <div>
+                <strong>Làm Kiểm tra đầu vào nhanh</strong>
+                <span class="muted-meta">Xác định cấp độ phù hợp từ HSK 1 đến HSK 6</span>
+              </div>
+            </button>
+            <div class="ob-start-card ob-level-box">
+              <span class="ob-choice-icon" aria-hidden="true">📘</span>
+              <div style="width:100%;">
+                <strong>Đã biết tiếng Trung? Chọn cấp độ vào học luôn:</strong>
+                <div class="ob-level-pills">
+                  <button type="button" class="btn btn-outline btn-sm" data-ob-level="1">HSK 1</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-ob-level="2">HSK 2</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-ob-level="3">HSK 3</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-ob-level="4">HSK 4</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-ob-level="5">HSK 5</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-ob-level="6">HSK 6</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="ob-step-footer">
+            <button type="button" id="btn-ob-back-2" class="btn btn-outline">← Quay lại</button>
+            <button type="button" id="btn-ob-to-step3" class="btn btn-jade">Tùy chỉnh cỡ chữ &amp; hiển thị →</button>
+          </div>
+        </div>
+
+        <!-- Step 3 -->
+        <div id="ob-step-3" class="ob-step-panel hidden">
+          <h2>Chỉnh cỡ chữ &amp; chế độ hiển thị dễ đọc</h2>
+          <p class="muted-meta">Bạn có thể đổi lại bất kỳ lúc nào tại nút <strong>Aa Hiển thị</strong> trên thanh đầu trang.</p>
+
+          <div class="ob-a11y-box">
+            <div class="font-scale-grid" role="group" aria-label="Chọn cỡ chữ">
+              <button type="button" class="btn btn-outline btn-sm ob-font-btn active" data-font-scale="normal">Mặc định</button>
+              <button type="button" class="btn btn-outline btn-sm ob-font-btn" data-font-scale="large">Chữ Lớn</button>
+              <button type="button" class="btn btn-outline btn-sm ob-font-btn" data-font-scale="xlarge">Rất Lớn</button>
+              <button type="button" class="btn btn-outline btn-sm ob-font-btn" data-font-scale="hanzi-large">Ưu tiên Chữ Hán</button>
+            </div>
+            <label class="checkbox-field ob-simple-toggle">
+              <input type="checkbox" id="ob-simple-mode-checkbox" />
+              <span><strong>Chế độ Đơn giản:</strong> Ẩn thuật ngữ kỹ thuật (SRS, JSON, Cloze), giữ chữ to thoáng dễ thao tác</span>
+            </label>
+          </div>
+
+          <div class="ob-preview-sample card">
+            <span class="hanzi ob-preview-hanzi" lang="zh-CN">你好，欢迎学习汉语！</span>
+            <span class="muted-meta">Nǐ hǎo, huānyíng xuéxí Hànyǔ! — Xin chào, chào mừng học tiếng Trung!</span>
+          </div>
+
+          <div class="ob-step-footer">
+            <button type="button" id="btn-ob-back-3" class="btn btn-outline">← Quay lại</button>
+            <button type="button" id="btn-ob-finish" class="btn btn-primary">🚀 Vào bài học đầu tiên</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <header class="app-header">
     <div class="container header-inner">
       <div class="brand">
         <span class="brand-mark" lang="zh-CN" aria-hidden="true">汉</span>
         <div class="brand-text">
-          <h1 class="brand-title">HSK Learning &amp; Practice Hub</h1>
-          <p class="brand-subtitle">Lộ trình HSK 1–6 · SRS · Viết nét · Thi thử AI</p>
+          <h1 class="brand-title">HSK Hub</h1>
+          <p class="brand-subtitle">Cấp 0 → HSK 6 · Học ngoại tuyến</p>
         </div>
       </div>
 
+      <!-- Compact 5-Control Header (R1.1) -->
       <div class="header-controls">
+        <select id="header-level-select" class="form-select header-level-select" aria-label="Chọn cấp độ HSK">
+          <option value="1">HSK 1</option>
+          <option value="2">HSK 2</option>
+          <option value="3">HSK 3</option>
+          <option value="4">HSK 4</option>
+          <option value="5">HSK 5</option>
+          <option value="6">HSK 6</option>
+        </select>
         <button
           type="button"
-          id="btn-toggle-pinyin"
+          id="btn-a11y-settings"
           class="btn btn-outline btn-sm"
-          title="Ẩn hoặc hiện phiên âm Pinyin trên nội dung học"
-          aria-pressed="true"
+          title="Chỉnh cỡ chữ, Chế độ Đơn giản, Ẩn/Hiện Pinyin và Nghĩa"
         >
-          Ẩn/Hiện Pinyin
-        </button>
-        <button
-          type="button"
-          id="btn-toggle-meaning"
-          class="btn btn-outline btn-sm"
-          title="Ẩn hoặc hiện nghĩa tiếng Việt trên nội dung học"
-          aria-pressed="true"
-        >
-          Ẩn/Hiện Nghĩa
-        </button>
-        <span id="streak-badge" class="pill-badge streak-badge" title="Chuỗi ngày học liên tiếp">
-          🔥 0 ngày
-        </span>
-        <span id="ai-quota-badge" class="pill-badge ai-quota-pill hidden" title="Hạn mức AI miễn phí hôm nay">
-          🤖 AI: --/20
-        </span>
-        <button
-          type="button"
-          id="btn-open-placement"
-          class="btn btn-outline btn-sm"
-          title="Đánh giá nhanh năng lực HSK 1–6"
-        >
-          🎯 Kiểm tra đầu vào
+          Aa Hiển thị
         </button>
         <button
           type="button"
@@ -246,32 +362,6 @@
           aria-label="Mở thông báo học tập"
         >
           🔔 <span id="notif-badge" class="notif-badge hidden">0</span>
-        </button>
-        <button
-          type="button"
-          id="btn-export-json"
-          class="btn btn-outline btn-sm admin-only"
-          title="Xuất tiến độ học ra tệp JSON"
-        >
-          Xuất JSON
-        </button>
-        <button
-          type="button"
-          id="btn-import-json"
-          class="btn btn-outline btn-sm admin-only"
-          title="Nhập tiến độ học từ tệp JSON"
-        >
-          Nhập JSON
-        </button>
-        <input type="file" id="input-import-json" accept=".json" hidden />
-        <button
-          type="button"
-          id="btn-open-api-modal"
-          class="btn btn-outline btn-sm btn-api admin-only"
-          title="Cấu hình Gemini API"
-        >
-          <span id="api-status-dot" class="api-dot disconnected" aria-hidden="true"></span>
-          <span>Gemini AI</span>
         </button>
         <button
           type="button"
@@ -286,17 +376,9 @@
           type="button"
           id="btn-user-auth"
           class="btn btn-outline btn-sm btn-user-auth"
-          title="Đăng nhập hoặc đăng ký tài khoản để đồng bộ tiến độ học"
+          title="Tài khoản, đồng bộ đám mây và công cụ học tập"
         >
-          👤 Đăng nhập / Đăng ký
-        </button>
-        <button
-          type="button"
-          id="btn-role-auth"
-          class="btn btn-outline btn-sm btn-role-auth admin-only"
-          title="Chuyển đổi quyền Admin"
-        >
-          🔐 Admin
+          👤 Tài khoản
         </button>
       </div>
     </div>
@@ -366,67 +448,8 @@
       </div>
     </section>
 
-    <section class="dashboard-banner card" aria-label="Bảng điều khiển cấp độ HSK">
-      <div class="dashboard-top">
-        <div class="level-heading">
-          <div class="level-title-row">
-            <h2 id="level-title">HSK 1</h2>
-            <span id="level-band-badge" class="pill-badge band-badge">Sơ cấp (HSK 3.0)</span>
-          </div>
-          <div id="level-switcher" class="level-switcher" role="group" aria-label="Chọn cấp độ HSK">
-            <button type="button" class="level-btn active" data-level="1">HSK 1</button>
-            <button type="button" class="level-btn" data-level="2">HSK 2</button>
-            <button type="button" class="level-btn" data-level="3">HSK 3</button>
-            <button type="button" class="level-btn" data-level="4">HSK 4</button>
-            <button type="button" class="level-btn" data-level="5">HSK 5</button>
-            <button type="button" class="level-btn" data-level="6">HSK 6</button>
-          </div>
-        </div>
-
-        <div class="live-sync-box admin-only">
-          <button type="button" id="btn-update-hsk-live" class="btn btn-jade btn-sm">
-            🔄 Cập nhật tài liệu HSK mới
-          </button>
-          <span id="live-updated-at" class="muted-meta">Chưa đồng bộ trực tuyến</span>
-        </div>
-      </div>
-
-      <div class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">Từ vựng đã thuộc</span>
-            <span id="stat-vocab-progress" class="stat-value">0 / 0</span>
-          </div>
-          <div class="progress-track">
-            <div id="bar-vocab-progress" class="progress-fill progress-red" style="width: 0%"></div>
-          </div>
-        </div>
-
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">Ngữ pháp đã nắm</span>
-            <span id="stat-grammar-progress" class="stat-value">0 / 0</span>
-          </div>
-          <div class="progress-track">
-            <div id="bar-grammar-progress" class="progress-fill progress-jade" style="width: 0%"></div>
-          </div>
-        </div>
-
-        <div class="stat-card stat-compact">
-          <span class="stat-label">Điểm thi thử gần nhất</span>
-          <span id="stat-last-score" class="stat-value stat-highlight">—</span>
-        </div>
-
-        <div class="stat-card stat-compact">
-          <span class="stat-label">Thẻ cần ôn (SRS)</span>
-          <span id="stat-due-count" class="stat-value stat-highlight">0</span>
-        </div>
-      </div>
-
-      <div class="topic-filter-wrapper">
-        <span class="filter-caption">Chủ đề:</span>
-        <div id="topic-filter-bar" class="topic-filter-bar" role="group" aria-label="Lọc theo chủ đề"></div>
-      </div>
+    <section id="offline-status-banner" class="offline-status-banner card hidden" role="status" aria-live="polite">
+      <span>📡 <strong>Đang học Ngoại tuyến (Offline)</strong> — Dữ liệu đang lưu an toàn trên thiết bị và sẽ tự đồng bộ khi có mạng.</span>
     </section>
 
     <nav id="main-tabs" class="main-tabs" role="tablist" aria-label="Khu vực học tập chính">
@@ -466,6 +489,64 @@
     <!-- Panel 0: Dashboard Action Center -->
     <section id="panel-dashboard" class="tab-panel active" role="tabpanel">
       <div id="dashboard-action-root" class="dashboard-action-root"></div>
+
+      <section class="dashboard-banner dashboard-summary-card card" aria-label="Bảng điều khiển cấp độ HSK">
+        <div class="dashboard-top">
+          <div class="level-heading">
+            <div class="level-title-row">
+              <h2 id="level-title">HSK 1</h2>
+              <span id="level-band-badge" class="pill-badge band-badge">Sơ cấp (HSK 3.0)</span>
+            </div>
+            <div id="level-switcher" class="level-switcher" role="group" aria-label="Chọn cấp độ HSK">
+              <button type="button" class="level-btn active" data-level="1">HSK 1</button>
+              <button type="button" class="level-btn" data-level="2">HSK 2</button>
+              <button type="button" class="level-btn" data-level="3">HSK 3</button>
+              <button type="button" class="level-btn" data-level="4">HSK 4</button>
+              <button type="button" class="level-btn" data-level="5">HSK 5</button>
+              <button type="button" class="level-btn" data-level="6">HSK 6</button>
+            </div>
+          </div>
+
+          <div class="live-sync-box admin-only">
+            <button type="button" id="btn-update-hsk-live" class="btn btn-jade btn-sm">
+              🔄 Cập nhật tài liệu HSK mới
+            </button>
+            <span id="live-updated-at" class="muted-meta">Chưa đồng bộ trực tuyến</span>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-header">
+              <span class="stat-label">Từ vựng đã thuộc</span>
+              <span id="stat-vocab-progress" class="stat-value">0 / 0</span>
+            </div>
+            <div class="progress-track">
+              <div id="bar-vocab-progress" class="progress-fill progress-red" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-header">
+              <span class="stat-label">Ngữ pháp đã nắm</span>
+              <span id="stat-grammar-progress" class="stat-value">0 / 0</span>
+            </div>
+            <div class="progress-track">
+              <div id="bar-grammar-progress" class="progress-fill progress-jade" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="stat-card stat-compact">
+            <span class="stat-label">Điểm thi thử gần nhất</span>
+            <span id="stat-last-score" class="stat-value stat-highlight">—</span>
+          </div>
+
+          <div class="stat-card stat-compact">
+            <span class="stat-label">Thẻ cần ôn (SRS)</span>
+            <span id="stat-due-count" class="stat-value stat-highlight">0</span>
+          </div>
+        </div>
+      </section>
     </section>
 
     <!-- Panel 0B: Learning Path (Lộ trình theo Unit & Bài học) -->
@@ -487,7 +568,7 @@
           </select>
 
           <label for="fc-facet-select" class="sr-only">Kiểu ôn tập thẻ</label>
-          <select id="fc-facet-select" class="form-select" title="Chọn khía cạnh ghi nhớ SRS">
+          <select id="fc-facet-select" class="form-select advanced-only" title="Chọn khía cạnh ghi nhớ SRS">
             <option value="meaning">Mặt 1: Hán tự → Nghĩa</option>
             <option value="reading">Mặt 2: Pinyin &amp; Mặt chữ</option>
             <option value="listening">Mặt 3: Nghe âm thanh</option>
@@ -514,6 +595,11 @@
           </button>
           <span id="fc-counter" class="pill-badge counter-badge">0 / 0</span>
         </div>
+      </div>
+
+      <div class="topic-filter-wrapper card">
+        <span class="filter-caption">Chủ đề:</span>
+        <div id="topic-filter-bar" class="topic-filter-bar" role="group" aria-label="Lọc theo chủ đề"></div>
       </div>
 
       <details class="custom-vocab-box card" id="custom-vocab-box">
@@ -1046,6 +1132,15 @@
       </div>
 
       <div class="modal-body">
+        <div id="guest-account-panel" class="guest-account-panel hidden">
+          <p class="muted-meta">
+            Bạn đang học miễn phí trên thiết bị này. Tạo tài khoản hoặc đăng nhập để đồng bộ tiến độ đám mây &amp; mở khóa 20 lượt AI/ngày.
+          </p>
+          <button type="button" id="btn-open-auth-overlay" class="btn btn-primary btn-sm">
+            ☁️ Đăng nhập / Đăng ký đồng bộ
+          </button>
+        </div>
+
         <div id="user-account-profile">
           <div class="account-profile-card">
             <div id="account-avatar-letter" class="account-avatar" aria-hidden="true">U</div>
@@ -1138,6 +1233,92 @@
               </button>
             </div>
           </div>
+        </div>
+        <div class="account-tools-divider">
+          <strong class="muted-meta">Công cụ học tập &amp; Trợ lý AI</strong>
+          <div class="account-actions">
+            <span id="ai-quota-badge" class="pill-badge ai-quota-pill hidden" title="Hạn mức AI miễn phí hôm nay">
+              🤖 AI: --/20
+            </span>
+            <button type="button" id="btn-open-placement" class="btn btn-outline btn-sm">
+              🎯 Kiểm tra đầu vào
+            </button>
+            <button type="button" id="btn-reopen-onboarding" class="btn btn-outline btn-sm">
+              🎓 Chọn lại lộ trình đầu
+            </button>
+            <button type="button" id="btn-export-json" class="btn btn-outline btn-sm admin-only">
+              📤 Xuất JSON (Admin)
+            </button>
+            <button type="button" id="btn-import-json" class="btn btn-outline btn-sm admin-only">
+              📥 Nhập JSON (Admin)
+            </button>
+            <input type="file" id="input-import-json" accept=".json" hidden />
+            <button type="button" id="btn-open-api-modal" class="btn btn-outline btn-sm btn-api admin-only">
+              <span id="api-status-dot" class="api-dot disconnected" aria-hidden="true"></span>
+              <span>Gemini AI</span>
+            </button>
+            <button type="button" id="btn-role-auth" class="btn btn-outline btn-sm btn-role-auth admin-only">
+              🔐 Admin
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Display & Accessibility Settings Modal (R1.3) -->
+  <div
+    id="modal-display-settings"
+    class="modal-overlay hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-display-title"
+  >
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-display-title">Aa Cài đặt Hiển thị &amp; Trợ năng</h3>
+        <button type="button" id="btn-close-display-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label>Cỡ chữ &amp; Chữ Hán (4 mức)</label>
+          <div id="display-font-scale-group" class="font-scale-grid" role="group" aria-label="Chọn cỡ chữ">
+            <button type="button" class="btn btn-outline btn-sm" data-font-scale="normal">Mặc định</button>
+            <button type="button" class="btn btn-outline btn-sm" data-font-scale="large">Chữ Lớn</button>
+            <button type="button" class="btn btn-outline btn-sm" data-font-scale="xlarge">Rất Lớn</button>
+            <button type="button" class="btn btn-outline btn-sm" data-font-scale="hanzi-large">Ưu tiên Chữ Hán</button>
+          </div>
+        </div>
+
+        <label class="checkbox-field">
+          <input type="checkbox" id="toggle-simple-mode" />
+          <span><strong>Chế độ Đơn giản:</strong> Ẩn thuật ngữ kỹ thuật (SRS, JSON, Cloze), đơn giản hóa nhãn cho trẻ em &amp; người lớn tuổi</span>
+        </label>
+
+        <div class="form-field">
+          <label for="select-age-group">Nhóm người học</label>
+          <select id="select-age-group" class="form-select">
+            <option value="beginner">🌱 Người mới bắt đầu từ số 0</option>
+            <option value="student">🎒 Học sinh / Thiếu nhi</option>
+            <option value="exam">🎓 Sinh viên luyện thi HSK</option>
+            <option value="senior_work">👓 Người đi làm / Người lớn tuổi</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label>Hiển thị Pinyin &amp; Nghĩa trên bài học</label>
+          <div class="display-quick-toggles">
+            <button type="button" id="btn-toggle-pinyin" class="btn btn-outline btn-sm" aria-pressed="true">
+              🙈 Ẩn Pinyin
+            </button>
+            <button type="button" id="btn-toggle-meaning" class="btn btn-outline btn-sm" aria-pressed="true">
+              🙈 Ẩn Nghĩa
+            </button>
+          </div>
+        </div>
+
+        <div id="offline-sync-indicator" class="hsk30-note" role="status">
+          🌐 Trạng thái mạng: Trực tuyến · Sẵn sàng lưu ngoại tuyến (IndexedDB)
         </div>
       </div>
     </div>
