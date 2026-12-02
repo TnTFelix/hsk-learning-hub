@@ -151,6 +151,19 @@
     }
   }
 
+  function getMeta() {
+    if (!root) return null;
+    if (!root.HSK_LEVEL_SUMMARY && !root.HSK_PACK_MANIFEST && !root.HSK30_STANDARDS) {
+      return null;
+    }
+    return {
+      contentVersion: root.HSK_CONTENT_VERSION || '1.0.0',
+      standards: root.HSK30_STANDARDS || {},
+      levelSummary: root.HSK_LEVEL_SUMMARY || {},
+      packs: root.HSK_PACK_MANIFEST || {},
+    };
+  }
+
   async function loadMeta(fetchFn = null) {
     if (root && root.HSK_PACK_MANIFEST && root.HSK30_STANDARDS && root.HSK_LEVEL_SUMMARY) {
       return {
@@ -528,6 +541,7 @@
     STROKES_CACHE_NAME,
     PENDING_SYNC_KEY,
     hasLegacySrsKeys,
+    getMeta,
     loadMeta,
     ensureLevelPack,
     ensurePinyinPack,

@@ -16,8 +16,17 @@ const hskData = require(path.join(DATA_DIR, 'hsk-data.js'));
 const knowledgeData = require(path.join(DATA_DIR, 'knowledge-data.js'));
 const pinyinR2a = require(path.join(DATA_DIR, 'sources', 'pinyin-r2a.cjs'));
 const { buildHsk1Pack } = require(path.join(DATA_DIR, 'sources', 'hsk1-builder.cjs'));
+const { buildHsk2Pack } = require(path.join(DATA_DIR, 'sources', 'hsk2-builder.cjs'));
 
-const CONTENT_VERSION = '1.1.0';
+const CONTENT_VERSION = '1.2.0';
+const LEVEL_INCREMENTAL_TARGETS = {
+  1: { vocab: 500, grammar: 48 },
+  2: { vocab: 772, grammar: 54 },
+  3: { vocab: 973, grammar: 108 },
+  4: { vocab: 1000, grammar: 76 },
+  5: { vocab: 1071, grammar: 71 },
+  6: { vocab: 1140, grammar: 67 },
+};
 fs.mkdirSync(PACKS_DIR, { recursive: true });
 
 function writeJsonCompact(filePath, payload) {
@@ -42,19 +51,23 @@ packManifest['0'].bytes = pyOut.bytes;
 packManifest['0'].checksum = pyOut.checksum;
 
 const hsk1Bucket = buildHsk1Pack();
+const hsk2Bucket = buildHsk2Pack({ hsk1Bucket });
 
 let totalVocab = 0;
 let totalGrammar = 0;
 for (const lvl of [1, 2, 3, 4, 5, 6]) {
-  const bucket = lvl === 1 ? hsk1Bucket : hskData.HSK_DEFAULT_DATA[lvl];
+  const bucket = lvl === 1 ? hsk1Bucket : lvl === 2 ? hsk2Bucket : hskData.HSK_DEFAULT_DATA[lvl];
   if (!bucket) {
     throw new Error(`Missing dataset for HSK ${lvl}`);
   }
   const std = hskData.HSK30_STANDARDS[lvl] || {};
+  const inc = LEVEL_INCREMENTAL_TARGETS[lvl] || {};
   const actualVocabCount = Array.isArray(bucket.vocab) ? bucket.vocab.length : 0;
   const actualGrammarCount = Array.isArray(bucket.grammar) ? bucket.grammar.length : 0;
   const targetVocab = Number(std.targetVocab || bucket.targetVocab || 0);
-  const coveragePct = targetVocab > 0 ? Math.min(100, Math.round((actualVocabCount / targetVocab) * 1000) / 10) : 0;
+  const levelTargetVocab = Number(inc.vocab || targetVocab);
+  const levelTargetGrammar = Number(inc.grammar || std.targetGrammar || 0);
+  const coveragePct = levelTargetVocab > 0 ? Math.min(100, Math.round((actualVocabCount / levelTargetVocab) * 1000) / 10) : 0;
   totalVocab += actualVocabCount;
   totalGrammar += actualGrammarCount;
 
@@ -64,10 +77,14 @@ for (const lvl of [1, 2, 3, 4, 5, 6]) {
     band: bucket.band || '',
     examMinutes: Number(bucket.examMinutes) || 40,
     targetVocab,
+    levelTargetVocab,
     targetHanzi: Number(std.targetHanzi) || 0,
     targetGrammar: Number(std.targetGrammar) || 0,
+    levelTargetGrammar,
     actualVocabCount,
+    cumulativeVocabCount: totalVocab,
     actualGrammarCount,
+    cumulativeGrammarCount: totalGrammar,
     actualMockCount: Array.isArray(bucket.mockQuestions) ? bucket.mockQuestions.length : 0,
     actualReadingCount: Array.isArray(bucket.news) ? bucket.news.length : 0,
     coveragePct,
@@ -135,6 +152,7 @@ console.log(
       totalGrammar,
       hsk1Topics: hsk1Bucket.topics,
       levelSummary1: levelSummary[1],
+      levelSummary2: levelSummary[2],
       packs: packManifest,
     },
     null,

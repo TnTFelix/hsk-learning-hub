@@ -2615,7 +2615,11 @@
 
     if ($('level-title')) $('level-title').textContent = data.title || `HSK ${lvl}`;
     if ($('level-band-badge')) {
-      $('level-band-badge').textContent = `${data.band || ''} • Mục tiêu ${data.targetVocab} từ`;
+      const mSum = DataLoader?.getMeta?.()?.levelSummary?.[String(lvl)] || DataLoader?.getMeta?.()?.levelSummary?.[lvl];
+      const covLabel = mSum && typeof mSum.coveragePct === 'number'
+        ? ` • Độ phủ học liệu: ${mSum.coveragePct}%`
+        : '';
+      $('level-band-badge').textContent = `${data.band || ''} • Mục tiêu ${data.targetVocab} từ${covLabel}`;
     }
 
     // Vocab mastery & due count

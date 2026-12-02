@@ -39,7 +39,7 @@ describe('R1 Lazy Data Packs, Compact Sync Payload & Offline Queue', () => {
 
   it('builds lossless JSON packs + extensible HSK 7-9 slot without HSK 7-9 data', () => {
     const meta = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data/hsk-meta.json'), 'utf8'));
-    assert.equal(meta.contentVersion, '1.1.0');
+    assert.equal(meta.contentVersion, '1.2.0');
     assert.equal(meta.packs['7-9'].path, 'data/packs/level-7-9.json');
     assert.equal(meta.packs['7-9'].status, 'planned_post_r6');
     assert.equal(fs.existsSync(path.join(ROOT_DIR, 'data/packs/level-7-9.json')), false);
@@ -47,15 +47,15 @@ describe('R1 Lazy Data Packs, Compact Sync Payload & Offline Queue', () => {
     let totalVocab = 0;
     for (const lvl of [1, 2, 3, 4, 5, 6]) {
       const pack = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, `data/packs/level-${lvl}.json`), 'utf8'));
-      assert.equal(pack.contentVersion, '1.1.0');
+      assert.equal(pack.contentVersion, '1.2.0');
       assert.equal(pack.level, lvl);
-      const expectedVocab = lvl === 1 ? 500 : legacyHsk.HSK_DEFAULT_DATA[lvl].vocab.length;
-      const expectedGrammar = lvl === 1 ? 48 : legacyHsk.HSK_DEFAULT_DATA[lvl].grammar.length;
+      const expectedVocab = lvl === 1 ? 500 : lvl === 2 ? 772 : legacyHsk.HSK_DEFAULT_DATA[lvl].vocab.length;
+      const expectedGrammar = lvl === 1 ? 48 : lvl === 2 ? 54 : legacyHsk.HSK_DEFAULT_DATA[lvl].grammar.length;
       assert.equal(pack.data.vocab.length, expectedVocab);
       assert.equal(pack.data.grammar.length, expectedGrammar);
       totalVocab += pack.data.vocab.length;
     }
-    assert.equal(totalVocab, 895);
+    assert.equal(totalVocab, 1532);
 
     const pyPack = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data/packs/level-0-pinyin.json'), 'utf8'));
     assert.equal(pyPack.data.tones.length, legacyPinyin.tones.length);
@@ -173,7 +173,7 @@ describe('R1 Lazy Data Packs, Compact Sync Payload & Offline Queue', () => {
     };
 
     const meta = await DataLoader.loadMeta(offlineFetch);
-    assert.equal(meta.contentVersion, '1.1.0');
+    assert.equal(meta.contentVersion, '1.2.0');
     const lvl1 = await DataLoader.ensureLevelPack(1, offlineFetch);
     assert.equal(lvl1.vocab.length, 500);
   });

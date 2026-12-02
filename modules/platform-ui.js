@@ -1411,10 +1411,14 @@
       .join('');
 
     const standards = root.HSK30_STANDARDS || {};
+    const metaLevelSummary = root.HSKDataLoader?.getMeta?.()?.levelSummary || {};
     const matrixHtml = analytics.levelProgress
       .map((lp) => {
         const std = standards[lp.level];
-        const stdLine = std
+        const mSum = metaLevelSummary[String(lp.level)] || metaLevelSummary[lp.level];
+        const stdLine = mSum
+          ? `<div class="muted-meta">Độ phủ HSK ${lp.level}: ${mSum.coveragePct}% (${mSum.actualVocabCount}/${mSum.levelTargetVocab || std?.targetVocab || lp.vTotal} từ mới · lũy kế ${std?.targetVocab || lp.vTotal})</div>`
+          : std
           ? `<div class="muted-meta">Chuẩn HSK 3.0: ${std.targetVocab} từ · ${std.targetHanzi} chữ Hán</div>`
           : '';
         const packBadge = lp.unloaded ? ' <span class="muted-meta">(chưa mở cấp)</span>' : '';
