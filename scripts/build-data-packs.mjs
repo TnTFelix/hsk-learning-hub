@@ -17,6 +17,10 @@ const knowledgeData = require(path.join(DATA_DIR, 'knowledge-data.js'));
 const pinyinR2a = require(path.join(DATA_DIR, 'sources', 'pinyin-r2a.cjs'));
 const { buildHsk1Pack } = require(path.join(DATA_DIR, 'sources', 'hsk1-builder.cjs'));
 const { buildHsk2Pack } = require(path.join(DATA_DIR, 'sources', 'hsk2-builder.cjs'));
+const { buildHsk3Pack } = require(path.join(DATA_DIR, 'sources', 'hsk3-builder.cjs'));
+const { buildHsk4Pack } = require(path.join(DATA_DIR, 'sources', 'hsk4-builder.cjs'));
+const { buildHsk5Pack } = require(path.join(DATA_DIR, 'sources', 'hsk5-builder.cjs'));
+const { buildHsk6Pack } = require(path.join(DATA_DIR, 'sources', 'hsk6-builder.cjs'));
 
 const CONTENT_VERSION = '1.2.0';
 const LEVEL_INCREMENTAL_TARGETS = {
@@ -52,11 +56,23 @@ packManifest['0'].checksum = pyOut.checksum;
 
 const hsk1Bucket = buildHsk1Pack();
 const hsk2Bucket = buildHsk2Pack({ hsk1Bucket });
+const hsk3Bucket = buildHsk3Pack({ hsk1Bucket, hsk2Bucket });
+const hsk4Bucket = buildHsk4Pack({ hsk1Bucket, hsk2Bucket, hsk3Bucket });
+const hsk5Bucket = buildHsk5Pack({ hsk1Bucket, hsk2Bucket, hsk3Bucket, hsk4Bucket });
+const hsk6Bucket = buildHsk6Pack({ hsk1Bucket, hsk2Bucket, hsk3Bucket, hsk4Bucket, hsk5Bucket });
+const builtBuckets = {
+  1: hsk1Bucket,
+  2: hsk2Bucket,
+  3: hsk3Bucket,
+  4: hsk4Bucket,
+  5: hsk5Bucket,
+  6: hsk6Bucket,
+};
 
 let totalVocab = 0;
 let totalGrammar = 0;
 for (const lvl of [1, 2, 3, 4, 5, 6]) {
-  const bucket = lvl === 1 ? hsk1Bucket : lvl === 2 ? hsk2Bucket : hskData.HSK_DEFAULT_DATA[lvl];
+  const bucket = builtBuckets[lvl] || hskData.HSK_DEFAULT_DATA[lvl];
   if (!bucket) {
     throw new Error(`Missing dataset for HSK ${lvl}`);
   }

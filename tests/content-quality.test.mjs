@@ -165,12 +165,30 @@ describe('R2a/R2b Quality Gate 100% (tests/content-quality.test.mjs)', () => {
     assertLevelC1Quality({ lvl: 2, expectedVocabCount: 772, expectedGrammarCount: 54, expectedMinTopics: 12 });
   });
 
-  it('preserves 100% of original 256 HSK 1 & 135 HSK 2 SRS IDs across contentVersion 1.0.0 -> 1.2.0 upgrade', () => {
-    for (const [lvl, expectedOldCount] of [[1, 256], [2, 135]]) {
+  it('validates 100% of HSK 3 pack: 973 unique words, 108 grammar, 12 Units, >=2 examples with exact segments, zero cross-level duplicates', () => {
+    assertLevelC1Quality({ lvl: 3, expectedVocabCount: 973, expectedGrammarCount: 108, expectedMinTopics: 12 });
+  });
+
+  it('validates 100% of HSK 4 pack: 1,000 unique words, 76 grammar, 12 Units, >=2 examples with exact segments, zero cross-level duplicates', () => {
+    assertLevelC1Quality({ lvl: 4, expectedVocabCount: 1000, expectedGrammarCount: 76, expectedMinTopics: 12 });
+  });
+
+  it('validates 100% of HSK 5 pack: 1,071 unique words, 71 grammar, 12 Units, >=2 examples with exact segments, zero cross-level duplicates', () => {
+    assertLevelC1Quality({ lvl: 5, expectedVocabCount: 1071, expectedGrammarCount: 71, expectedMinTopics: 12 });
+  });
+
+  it('validates 100% of HSK 6 pack: 1,140 unique words, 67 grammar, 12 Units, >=2 examples with exact segments, zero cross-level duplicates', () => {
+    assertLevelC1Quality({ lvl: 6, expectedVocabCount: 1140, expectedGrammarCount: 67, expectedMinTopics: 12 });
+  });
+
+  it('preserves 100% of original HSK 1-6 SRS IDs across contentVersion 1.0.0 -> 1.2.0 upgrade', () => {
+    for (const lvl of [1, 2, 3, 4, 5, 6]) {
+      const legacyVocab = legacyHsk.HSK_DEFAULT_DATA[lvl].vocab;
+      const expectedOldCount = legacyVocab.length;
       const pack = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, `data/packs/level-${lvl}.json`), 'utf8'));
       const newIdSet = new Set(pack.data.vocab.map((v) => v.id));
       const oldSrsSample = {};
-      for (const oldVocab of legacyHsk.HSK_DEFAULT_DATA[lvl].vocab) {
+      for (const oldVocab of legacyVocab) {
         assert.ok(newIdSet.has(oldVocab.id), `Lost existing SRS vocab ID in HSK ${lvl} across v1.2.0 upgrade: ${oldVocab.id} (${oldVocab.hanzi})`);
         oldSrsSample[oldVocab.id] = Core.computeSrsRating(null, 'mastered', 1700000000000, 'meaning');
       }

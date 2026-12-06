@@ -308,6 +308,25 @@
     return task;
   }
 
+  async function ensurePublishedKnowledgeCache(proxyUrl, fetchFn = null) {
+    const cleanUrl = String(proxyUrl || '').trim().replace(/\/+$/, '');
+    if (!cleanUrl) {
+      const cached = await idbGet('knowledge-published').catch(() => null);
+      return Array.isArray(cached?.payload?.items) ? cached.payload.items : [];
+    }
+    const { payload } = await fetchJsonWithCache({
+      id: 'knowledge-published',
+      url: `${cleanUrl}/knowledge/published`,
+      expectedVersion: '',
+      fetchFn,
+      bypassCache: true,
+    }).catch(async () => {
+      const cached = await idbGet('knowledge-published').catch(() => null);
+      return { payload: cached?.payload || { items: [] } };
+    });
+    return Array.isArray(payload?.items) ? payload.items : [];
+  }
+
   async function ensureLegacyVocabMap(fetchFn = null) {
     if (root && root.HSK_LEGACY_VOCAB_ID_MAP && Object.keys(root.HSK_LEGACY_VOCAB_ID_MAP).length) {
       return root.HSK_LEGACY_VOCAB_ID_MAP;
@@ -546,6 +565,7 @@
     ensureLevelPack,
     ensurePinyinPack,
     ensureKnowledgePack,
+    ensurePublishedKnowledgeCache,
     ensureLegacyVocabMap,
     getOfflineStorageStats,
     downloadPinyinOfflinePack,

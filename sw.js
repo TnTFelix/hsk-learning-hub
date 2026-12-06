@@ -1,19 +1,20 @@
-/* Service Worker for HSK Learning & Practice Hub (R2b Network-First Shell + Bounded Media Caches) */
-const CACHE_NAME = 'hsk-hub-shell-v18';
+/* Service Worker for HSK Learning & Practice Hub (R6 Network-First Shell + Bounded Media Caches) */
+const CACHE_NAME = 'hsk-hub-shell-v20';
 const AUDIO_CACHE_NAME = 'hsk-audio-v1';
 const STROKES_CACHE_NAME = 'hsk-hanzi-strokes-v1';
 const MAX_STROKE_ENTRIES = 600;
 const CORE_ASSETS = [
   './',
   './index.html',
-  './style.css?v=18',
-  './core/data-loader.js?v=18',
-  './core/srs-engine.js?v=18',
-  './core/curriculum-engine.js?v=18',
-  './services/audio-service.js?v=18',
-  './services/ai-service.js?v=18',
-  './modules/platform-ui.js?v=18',
-  './app.js?v=18',
+  './style.css?v=20',
+  './core/data-loader.js?v=20',
+  './core/srs-engine.js?v=20',
+  './core/curriculum-engine.js?v=20',
+  './core/ui-icons.js?v=20',
+  './services/audio-service.js?v=20',
+  './services/ai-service.js?v=20',
+  './modules/platform-ui.js?v=20',
+  './app.js?v=20',
   './data/hsk-meta.json',
   './manifest.webmanifest',
   './icons/icon-192.png',

@@ -195,8 +195,26 @@
         formula: 'ˇ + ˇ  →  ˊ + ˇ',
         explanation: 'Khi hai âm tiết thanh 3 đứng cạnh nhau, chữ viết Pinyin vẫn giữ nguyên thanh 3 nhưng khi phát âm, âm tiết đầu đọc thành thanh 2.',
         examples: [
-          { hanzi: '你好', writtenPinyin: 'nǐ hǎo', spokenPinyin: 'ní hǎo', meaning: 'xin chào' },
-          { hanzi: '很好', writtenPinyin: 'hěn hǎo', spokenPinyin: 'hén hǎo', meaning: 'rất tốt' },
+          {
+            hanzi: '你好',
+            writtenPinyin: 'nǐ hǎo',
+            spokenPinyin: 'ní hǎo',
+            meaning: 'xin chào',
+            syllables: [
+              { hanzi: '你', basePinyin: 'nǐ', sandhiPinyin: 'ní', changed: true },
+              { hanzi: '好', basePinyin: 'hǎo', sandhiPinyin: 'hǎo', changed: false },
+            ],
+          },
+          {
+            hanzi: '很好',
+            writtenPinyin: 'hěn hǎo',
+            spokenPinyin: 'hén hǎo',
+            meaning: 'rất tốt',
+            syllables: [
+              { hanzi: '很', basePinyin: 'hěn', sandhiPinyin: 'hén', changed: true },
+              { hanzi: '好', basePinyin: 'hǎo', sandhiPinyin: 'hǎo', changed: false },
+            ],
+          },
         ],
       },
       {
@@ -205,8 +223,26 @@
         formula: 'bù + Thanh 4  →  bú + Thanh 4',
         explanation: 'Chữ 不 đọc thanh 4 (bù) khi đứng một mình hoặc trước thanh 1/2/3; đổi sang thanh 2 (bú) khi đứng ngay trước âm tiết thanh 4.',
         examples: [
-          { hanzi: '不是', writtenPinyin: 'bù shì', spokenPinyin: 'bú shì', meaning: 'không phải' },
-          { hanzi: '不去', writtenPinyin: 'bù qù', spokenPinyin: 'bú qù', meaning: 'không đi' },
+          {
+            hanzi: '不是',
+            writtenPinyin: 'bù shì',
+            spokenPinyin: 'bú shì',
+            meaning: 'không phải',
+            syllables: [
+              { hanzi: '不', basePinyin: 'bù', sandhiPinyin: 'bú', changed: true },
+              { hanzi: '是', basePinyin: 'shì', sandhiPinyin: 'shì', changed: false },
+            ],
+          },
+          {
+            hanzi: '不去',
+            writtenPinyin: 'bù qù',
+            spokenPinyin: 'bú qù',
+            meaning: 'không đi',
+            syllables: [
+              { hanzi: '不', basePinyin: 'bù', sandhiPinyin: 'bú', changed: true },
+              { hanzi: '去', basePinyin: 'qù', sandhiPinyin: 'qù', changed: false },
+            ],
+          },
         ],
       },
       {
@@ -215,8 +251,26 @@
         formula: 'yī + T4 → yí  |  yī + T1/2/3 → yì',
         explanation: 'Đọc yī khi đếm số hoặc đứng cuối; trước thanh 4 đọc thành yí (thanh 2); trước thanh 1, 2, 3 đọc thành yì (thanh 4).',
         examples: [
-          { hanzi: '一个', writtenPinyin: 'yī gè', spokenPinyin: 'yí ge', meaning: 'một cái' },
-          { hanzi: '一起', writtenPinyin: 'yī qǐ', spokenPinyin: 'yì qǐ', meaning: 'cùng nhau' },
+          {
+            hanzi: '一个',
+            writtenPinyin: 'yī gè',
+            spokenPinyin: 'yí ge',
+            meaning: 'một cái',
+            syllables: [
+              { hanzi: '一', basePinyin: 'yī', sandhiPinyin: 'yí', changed: true },
+              { hanzi: '个', basePinyin: 'gè', sandhiPinyin: 'ge', changed: false },
+            ],
+          },
+          {
+            hanzi: '一起',
+            writtenPinyin: 'yī qǐ',
+            spokenPinyin: 'yì qǐ',
+            meaning: 'cùng nhau',
+            syllables: [
+              { hanzi: '一', basePinyin: 'yī', sandhiPinyin: 'yì', changed: true },
+              { hanzi: '起', basePinyin: 'qǐ', sandhiPinyin: 'qǐ', changed: false },
+            ],
+          },
         ],
       },
       {
@@ -225,8 +279,20 @@
         formula: 'j / q / x / y + ü  →  ju / qu / xu / yu',
         explanation: 'j, q, x, y không bao giờ ghép với "u" thường, nên dấu hai chấm trên ü được lược bỏ khi viết chính tả (vẫn đọc âm ü!). Sau n, l phải giữ nguyên ü (nǚ, lǜ).',
         examples: [
-          { hanzi: '去', writtenPinyin: 'qù', spokenPinyin: 'qǜ (đọc âm ü)', meaning: 'đi' },
-          { hanzi: '鱼', writtenPinyin: 'yú', spokenPinyin: 'ǘ (đọc âm ü)', meaning: 'cá' },
+          {
+            hanzi: '去',
+            writtenPinyin: 'qù',
+            spokenPinyin: 'qǜ (đọc âm ü)',
+            meaning: 'đi',
+            syllables: [{ hanzi: '去', basePinyin: 'qù', sandhiPinyin: 'qǜ', changed: false }],
+          },
+          {
+            hanzi: '鱼',
+            writtenPinyin: 'yú',
+            spokenPinyin: 'ǘ (đọc âm ü)',
+            meaning: 'cá',
+            syllables: [{ hanzi: '鱼', basePinyin: 'yú', sandhiPinyin: 'ǘ', changed: false }],
+          },
         ],
       },
     ],

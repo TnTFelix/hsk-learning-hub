@@ -45,17 +45,19 @@ describe('R1 Lazy Data Packs, Compact Sync Payload & Offline Queue', () => {
     assert.equal(fs.existsSync(path.join(ROOT_DIR, 'data/packs/level-7-9.json')), false);
 
     let totalVocab = 0;
+    const expectedVocabMap = { 1: 500, 2: 772, 3: 973, 4: 1000, 5: 1071, 6: 1140 };
+    const expectedGrammarMap = { 1: 48, 2: 54, 3: 108, 4: 76, 5: 71, 6: 67 };
     for (const lvl of [1, 2, 3, 4, 5, 6]) {
       const pack = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, `data/packs/level-${lvl}.json`), 'utf8'));
       assert.equal(pack.contentVersion, '1.2.0');
       assert.equal(pack.level, lvl);
-      const expectedVocab = lvl === 1 ? 500 : lvl === 2 ? 772 : legacyHsk.HSK_DEFAULT_DATA[lvl].vocab.length;
-      const expectedGrammar = lvl === 1 ? 48 : lvl === 2 ? 54 : legacyHsk.HSK_DEFAULT_DATA[lvl].grammar.length;
+      const expectedVocab = expectedVocabMap[lvl];
+      const expectedGrammar = expectedGrammarMap[lvl];
       assert.equal(pack.data.vocab.length, expectedVocab);
       assert.equal(pack.data.grammar.length, expectedGrammar);
       totalVocab += pack.data.vocab.length;
     }
-    assert.equal(totalVocab, 1532);
+    assert.equal(totalVocab, 5456);
 
     const pyPack = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data/packs/level-0-pinyin.json'), 'utf8'));
     assert.equal(pyPack.data.tones.length, legacyPinyin.tones.length);

@@ -33,14 +33,15 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <link rel="stylesheet" href="style.css?v=18" />
-  <script src="core/data-loader.js?v=18" defer></script>
-  <script src="core/srs-engine.js?v=18" defer></script>
-  <script src="core/curriculum-engine.js?v=18" defer></script>
-  <script src="services/audio-service.js?v=18" defer></script>
-  <script src="services/ai-service.js?v=18" defer></script>
-  <script src="modules/platform-ui.js?v=18" defer></script>
-  <script src="app.js?v=18" defer></script>
+  <link rel="stylesheet" href="style.css?v=20" />
+  <script src="core/data-loader.js?v=20" defer></script>
+  <script src="core/srs-engine.js?v=20" defer></script>
+  <script src="core/curriculum-engine.js?v=20" defer></script>
+  <script src="core/ui-icons.js?v=20" defer></script>
+  <script src="services/audio-service.js?v=20" defer></script>
+  <script src="services/ai-service.js?v=20" defer></script>
+  <script src="modules/platform-ui.js?v=20" defer></script>
+  <script src="app.js?v=20" defer></script>
 </head>
 <body>
   <a href="#app-main-content" class="skip-to-content">Chuyển tới nội dung chính</a>
@@ -108,7 +109,7 @@
 
           <div class="auth-submit-row">
             <button type="button" id="btn-user-login-submit" class="btn btn-primary">
-              🔓 Đăng nhập
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> Đăng nhập
             </button>
           </div>
         </div>
@@ -169,7 +170,7 @@
 
           <div class="auth-submit-row">
             <button type="button" id="btn-user-register-submit" class="btn btn-primary">
-              ✨ Tạo tài khoản
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8L4.3 10.7l5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9L12 3z"/><path d="M19 15l.7 2.1L21.8 18l-2.1.7L19 20.8l-.7-2.1L16.2 18l2.1-.7L19 15z"/></svg> Tạo tài khoản
             </button>
           </div>
         </div>
@@ -183,7 +184,7 @@
         <div class="auth-guest-divider" aria-hidden="true"><span>hoặc trải nghiệm trước</span></div>
         <div class="auth-guest-cta">
           <button type="button" id="btn-guest-trial" class="btn btn-outline btn-guest-trial">
-            ✨ Học thử &amp; Kiểm tra đầu vào ngay (chưa cần đăng nhập)
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8L4.3 10.7l5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9L12 3z"/><path d="M19 15l.7 2.1L21.8 18l-2.1.7L19 20.8l-.7-2.1L16.2 18l2.1-.7L19 15z"/></svg> Học thử &amp; Kiểm tra đầu vào ngay (chưa cần đăng nhập)
           </button>
           <p class="auth-guest-hint muted-meta">
             Toàn bộ từ vựng, SRS, ngữ pháp, viết nét &amp; thi thử miễn phí trên trình duyệt; tạo tài khoản bất kỳ lúc nào để đồng bộ đám mây.
@@ -206,7 +207,7 @@
         </div>
         <div class="onboarding-top-actions">
           <button type="button" id="btn-ob-open-login" class="btn btn-outline btn-sm">
-            👤 Đăng nhập
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Đăng nhập
           </button>
           <button type="button" id="btn-ob-skip" class="btn btn-ghost btn-sm">
             Bỏ qua →
@@ -227,22 +228,22 @@
           <p class="muted-meta">Học liệu cốt lõi miễn phí 100%, lưu tiến độ ngay trên thiết bị kể cả khi mất Internet.</p>
           <div class="ob-choice-grid" role="group" aria-label="Chọn nhóm người học">
             <button type="button" class="ob-choice-card" data-ob-age="beginner">
-              <span class="ob-choice-icon" aria-hidden="true">🌱</span>
+              <span class="ob-choice-icon" aria-hidden="true"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg> </span>
               <strong>Mới từ số 0</strong>
               <span>Chưa biết tiếng Trung, cần học phát âm Pinyin và từ cơ bản</span>
             </button>
             <button type="button" class="ob-choice-card" data-ob-age="student">
-              <span class="ob-choice-icon" aria-hidden="true">🎒</span>
+              <span class="ob-choice-icon" aria-hidden="true"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> </span>
               <strong>Học sinh / Thiếu nhi</strong>
               <span>Giao diện gọn nhẹ, ít thuật ngữ phức tạp, chữ dễ nhìn</span>
             </button>
             <button type="button" class="ob-choice-card" data-ob-age="exam">
-              <span class="ob-choice-icon" aria-hidden="true">🎓</span>
+              <span class="ob-choice-icon" aria-hidden="true"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg> </span>
               <strong>Sinh viên luyện thi HSK</strong>
               <span>Ôn SRS đa chiều, đề thi thử HSK 1–6 &amp; sổ lỗi sai</span>
             </button>
             <button type="button" class="ob-choice-card" data-ob-age="senior_work">
-              <span class="ob-choice-icon" aria-hidden="true">👓</span>
+              <span class="ob-choice-icon" aria-hidden="true"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg> </span>
               <strong>Người đi làm / Lớn tuổi</strong>
               <span>Cỡ chữ lớn rõ nét, giao tiếp thực tế &amp; hướng dẫn đơn giản</span>
             </button>
@@ -260,21 +261,21 @@
           <p class="muted-meta">Chọn một lộ trình để vào bài học đầu tiên ngay lập tức.</p>
           <div class="ob-start-grid">
             <button type="button" class="ob-start-card" data-ob-start="pinyin">
-              <span class="ob-choice-icon" aria-hidden="true">🔤</span>
+              <span class="ob-choice-icon" aria-hidden="true"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg> </span>
               <div>
                 <strong>Học từ số 0 (Pinyin &amp; Thanh điệu)</strong>
                 <span class="muted-meta">Làm quen 21 thanh mẫu, 36 vận mẫu và 4 thanh điệu</span>
               </div>
             </button>
             <button type="button" class="ob-start-card" data-ob-start="placement">
-              <span class="ob-choice-icon" aria-hidden="true">🎯</span>
+              <span class="ob-choice-icon" aria-hidden="true"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg> </span>
               <div>
                 <strong>Làm Kiểm tra đầu vào nhanh</strong>
                 <span class="muted-meta">Xác định cấp độ phù hợp từ HSK 1 đến HSK 6</span>
               </div>
             </button>
             <div class="ob-start-card ob-level-box">
-              <span class="ob-choice-icon" aria-hidden="true">📘</span>
+              <span class="ob-choice-icon" aria-hidden="true"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> </span>
               <div style="width:100%;">
                 <strong>Đã biết tiếng Trung? Chọn cấp độ vào học luôn:</strong>
                 <div class="ob-level-pills">
@@ -319,7 +320,7 @@
 
           <div class="ob-step-footer">
             <button type="button" id="btn-ob-back-3" class="btn btn-outline">← Quay lại</button>
-            <button type="button" id="btn-ob-finish" class="btn btn-primary">🚀 Vào bài học đầu tiên</button>
+            <button type="button" id="btn-ob-finish" class="btn btn-primary"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg> Vào bài học đầu tiên</button>
           </div>
         </div>
       </div>
@@ -361,7 +362,7 @@
           title="Thông báo & Mục tiêu tuần"
           aria-label="Mở thông báo học tập"
         >
-          🔔 <span id="notif-badge" class="notif-badge hidden">0</span>
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg> <span id="notif-badge" class="notif-badge hidden">0</span>
         </button>
         <button
           type="button"
@@ -370,15 +371,14 @@
           title="Đổi giao diện Sáng / Tối"
           aria-label="Đổi giao diện sáng tối"
         >
-          🌙
-        </button>
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg> </button>
         <button
           type="button"
           id="btn-user-auth"
           class="btn btn-outline btn-sm btn-user-auth"
           title="Tài khoản, đồng bộ đám mây và công cụ học tập"
         >
-          👤 Tài khoản
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Tài khoản
         </button>
       </div>
     </div>
@@ -387,42 +387,42 @@
   <main id="app-main-content" class="container app-main" tabindex="-1">
     <section id="admin-banner" class="admin-banner admin-only card" aria-label="Bảng điều khiển Admin">
       <div class="admin-banner-info">
-        <span class="pill-badge admin-role-badge">🛡️ Chế độ Admin</span>
+        <span class="pill-badge admin-role-badge"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> Chế độ Admin</span>
         <span class="muted-meta">Toàn quyền cấu hình Gemini AI, sao lưu/khôi phục JSON và cập nhật tài liệu HSK.</span>
       </div>
       <div class="admin-banner-actions">
         <button type="button" id="btn-admin-users" class="btn btn-primary btn-sm">
-          👥 Quản lý người dùng
+          Quản lý người dùng
         </button>
         <button type="button" id="btn-admin-console" class="btn btn-jade btn-sm">
-          🛡️ Quản trị nâng cao
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> Quản trị nâng cao
         </button>
         <button type="button" id="btn-admin-open-api" class="btn btn-outline btn-sm">
-          ⚙️ Cấu hình AI &amp; Proxy
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg> Cấu hình AI &amp; Proxy
         </button>
         <button type="button" id="btn-admin-export-json" class="btn btn-outline btn-sm">
-          📤 Xuất JSON
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Xuất JSON
         </button>
         <button type="button" id="btn-admin-import-json" class="btn btn-outline btn-sm">
-          📥 Nhập JSON
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Nhập JSON
         </button>
         <button type="button" id="btn-admin-logout" class="btn btn-outline btn-sm">
-          🚪 Đăng xuất
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8L4.3 10.7l5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9L12 3z"/><path d="M19 15l.7 2.1L21.8 18l-2.1.7L19 20.8l-.7-2.1L16.2 18l2.1-.7L19 15z"/></svg> Đăng xuất
         </button>
       </div>
     </section>
 
     <section id="guest-trial-banner" class="guest-trial-banner card hidden" aria-label="Chế độ học thử">
       <div class="guest-trial-copy">
-        <span class="pill-badge">👋 Chế độ Học thử</span>
+        <span class="pill-badge">Chế độ Học thử</span>
         <span class="muted-meta">Tiến độ đang lưu tạm trên thiết bị này. Đăng nhập hoặc tạo tài khoản miễn phí để dùng AI Companion (20 lượt/ngày) và đồng bộ nhiều thiết bị.</span>
       </div>
       <div class="guest-trial-actions">
         <button type="button" id="btn-guest-open-placement" class="btn btn-outline btn-sm">
-          🎯 Đánh giá đầu vào
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg> Đánh giá đầu vào
         </button>
         <button type="button" id="btn-guest-open-auth" class="btn btn-primary btn-sm">
-          ☁️ Đăng nhập / Đăng ký để đồng bộ
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg> Đăng nhập / Đăng ký để đồng bộ
         </button>
       </div>
     </section>
@@ -437,53 +437,51 @@
       </div>
       <div class="mobile-install-actions">
         <button type="button" id="btn-mobile-install-action" class="btn btn-primary btn-sm hidden">
-          📲 Cài App ngay
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg> Cài App ngay
         </button>
         <button type="button" id="btn-mobile-copy-link" class="btn btn-outline btn-sm hidden">
-          📋 Chép link
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Chép link
         </button>
-        <button type="button" id="btn-mobile-install-close" class="btn-icon" aria-label="Đóng hướng dẫn cài App" title="Ẩn gợi ý này">
-          ✕
-        </button>
+        <button type="button" id="btn-mobile-install-close" class="btn-icon" aria-label="Đóng hướng dẫn cài App" title="Ẩn gợi ý này"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
     </section>
 
     <section id="offline-status-banner" class="offline-status-banner card hidden" role="status" aria-live="polite">
-      <span>📡 <strong>Đang học Ngoại tuyến (Offline)</strong> — Dữ liệu đang lưu an toàn trên thiết bị và sẽ tự đồng bộ khi có mạng.</span>
+      <span><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg> <strong>Đang học Ngoại tuyến (Offline)</strong> — Dữ liệu đang lưu an toàn trên thiết bị và sẽ tự đồng bộ khi có mạng.</span>
     </section>
 
     <nav id="main-tabs" class="main-tabs" role="tablist" aria-label="Khu vực học tập chính">
       <button type="button" class="tab-btn active" data-tab="dashboard" role="tab" aria-selected="true">
-        🏠 Tổng quan
+        <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"/></svg> Tổng quan
       </button>
       <button type="button" class="tab-btn" data-tab="learn" role="tab" aria-selected="false">
-        🗺️ Lộ trình
+        <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg> Lộ trình
       </button>
       <button type="button" class="tab-btn" data-tab="flashcards" role="tab" aria-selected="false">
-        🃏 Từ vựng &amp; SRS
+        <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg> Từ vựng &amp; SRS
       </button>
       <button type="button" class="tab-btn" data-tab="skills" role="tab" aria-selected="false">
-        🎯 Luyện kỹ năng
+        <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg> Luyện kỹ năng
       </button>
       <button type="button" class="tab-btn" data-tab="mocktest" role="tab" aria-selected="false">
-        📝 Thi thử
+        <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg> Thi thử
       </button>
       <button type="button" class="tab-btn" data-tab="analytics" role="tab" aria-selected="false">
-        📊 Tiến độ
+        <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg> Tiến độ
       </button>
       <button type="button" class="tab-btn" data-tab="library" role="tab" aria-selected="false">
-        📚 Thư viện
+        <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h7a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/><path d="M22 4h-7a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h8z"/></svg> Thư viện
       </button>
     </nav>
 
     <div id="skills-subnav" class="skills-subnav card hidden" role="tablist" aria-label="Kỹ năng HSK">
-      <button type="button" class="subnav-btn" data-skill-tab="pinyin" role="tab">🔤 Pinyin &amp; Thanh điệu</button>
-      <button type="button" class="subnav-btn active" data-skill-tab="listening" role="tab">🎧 Luyện nghe</button>
-      <button type="button" class="subnav-btn" data-skill-tab="chat" role="tab">🗣️ Nói &amp; AI 1-1</button>
-      <button type="button" class="subnav-btn" data-skill-tab="news" role="tab">📖 Đọc thực tế</button>
-      <button type="button" class="subnav-btn" data-skill-tab="writinglab" role="tab">✍️ Viết câu &amp; Đoạn</button>
-      <button type="button" class="subnav-btn" data-skill-tab="writing" role="tab">🖌️ Viết nét</button>
-      <button type="button" class="subnav-btn" data-skill-tab="grammar" role="tab">📐 Ngữ pháp</button>
+      <button type="button" class="subnav-btn" data-skill-tab="pinyin" role="tab"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg> Pinyin &amp; Thanh điệu</button>
+      <button type="button" class="subnav-btn active" data-skill-tab="listening" role="tab"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg> Luyện nghe</button>
+      <button type="button" class="subnav-btn" data-skill-tab="chat" role="tab"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> Nói &amp; AI 1-1</button>
+      <button type="button" class="subnav-btn" data-skill-tab="news" role="tab"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h7a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/><path d="M22 4h-7a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h8z"/></svg> Đọc thực tế</button>
+      <button type="button" class="subnav-btn" data-skill-tab="writinglab" role="tab"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg> Viết câu &amp; Đoạn</button>
+      <button type="button" class="subnav-btn" data-skill-tab="writing" role="tab"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><circle cx="11" cy="11" r="2"/></svg> Viết nét</button>
+      <button type="button" class="subnav-btn" data-skill-tab="grammar" role="tab"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/><path d="m7.5 10.5 2 2"/><path d="m10.5 7.5 2 2"/><path d="m13.5 4.5 2 2"/></svg> Ngữ pháp</button>
     </div>
 
     <!-- Panel 0: Dashboard Action Center -->
@@ -509,7 +507,7 @@
 
           <div class="live-sync-box admin-only">
             <button type="button" id="btn-update-hsk-live" class="btn btn-jade btn-sm">
-              🔄 Cập nhật tài liệu HSK mới
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg> Cập nhật tài liệu HSK mới
             </button>
             <span id="live-updated-at" class="muted-meta">Chưa đồng bộ trực tuyến</span>
           </div>
@@ -564,7 +562,7 @@
             <option value="all">Tất cả từ vựng</option>
             <option value="hard">Từ khó / Hay quên</option>
             <option value="mastered">Đã thuộc</option>
-            <option value="custom">⭐ Bộ từ cá nhân</option>
+            <option value="custom">Bộ từ cá nhân</option>
           </select>
 
           <label for="fc-facet-select" class="sr-only">Kiểu ôn tập thẻ</label>
@@ -603,7 +601,7 @@
       </div>
 
       <details class="custom-vocab-box card" id="custom-vocab-box">
-        <summary>➕ Thêm từ vào Bộ từ cá nhân</summary>
+        <summary><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Thêm từ vào Bộ từ cá nhân</summary>
         <div class="mock-config-grid">
           <div class="form-field"><label for="cv-hanzi">Hán tự</label><input id="cv-hanzi" class="form-input" maxlength="12" /></div>
           <div class="form-field"><label for="cv-pinyin">Pinyin</label><input id="cv-pinyin" class="form-input" maxlength="40" /></div>
@@ -612,7 +610,7 @@
           <div class="form-field"><label for="cv-example">Ví dụ (tùy chọn)</label><input id="cv-example" class="form-input" maxlength="120" /></div>
           <div class="form-field"><label for="cv-topic">Chủ đề</label><input id="cv-topic" class="form-input" maxlength="40" placeholder="Bộ từ cá nhân" /></div>
         </div>
-        <button type="button" id="btn-add-custom-vocab" class="btn btn-primary btn-sm">➕ Thêm từ cá nhân</button>
+        <button type="button" id="btn-add-custom-vocab" class="btn btn-primary btn-sm"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Thêm từ cá nhân</button>
       </details>
 
       <div class="flashcard-stage">
@@ -637,10 +635,10 @@
 
               <div class="fc-face-actions">
                 <button type="button" id="btn-fc-speak-word" class="btn btn-outline btn-sm">
-                  🔊 Nghe phát âm
+                  <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg> Nghe phát âm
                 </button>
                 <button type="button" id="btn-fc-jump-write" class="btn btn-jade-soft btn-sm">
-                  ✍️ Tập viết chữ này
+                  <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg> Tập viết chữ này
                 </button>
               </div>
             </div>
@@ -661,10 +659,10 @@
                   <span class="fc-section-label">Ví dụ minh họa</span>
                   <div class="fc-example-actions">
                     <button type="button" id="btn-fc-speak-example" class="btn btn-outline btn-xs">
-                      🔊 Nghe câu
+                      <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg> Nghe câu
                     </button>
                     <button type="button" id="btn-fc-report" class="btn btn-ghost btn-xs btn-report-flag" title="Báo lỗi học liệu">
-                      🚩 Báo lỗi
+                      <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg> Báo lỗi
                     </button>
                   </div>
                 </div>
@@ -678,6 +676,10 @@
                 <span class="fc-section-label">Chiết tự &amp; Mẹo nhớ</span>
                 <p id="fc-back-radical" class="fc-radical-text">—</p>
                 <p id="fc-back-histories" class="muted-meta"></p>
+                <div class="toolbar-group" style="margin-top:0.5rem;">
+                  <button type="button" id="btn-fc-ask-tutor" class="btn btn-jade-soft btn-xs"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8L4.3 10.7l5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9L12 3z"/><path d="M19 15l.7 2.1L21.8 18l-2.1.7L19 20.8l-.7-2.1L16.2 18l2.1-.7L19 15z"/></svg> Hỏi Gia sư</button>
+                </div>
+                <div id="fc-ai-tutor-slot" class="ai-tutor-slot hidden" aria-live="polite"></div>
               </div>
             </div>
           </div>
@@ -698,7 +700,7 @@
 
           <div class="fc-nav-actions">
             <button type="button" id="btn-fc-prev" class="btn btn-outline btn-sm">← Trước</button>
-            <button type="button" id="btn-fc-shuffle" class="btn btn-outline btn-sm">🔀 Trộn thẻ</button>
+            <button type="button" id="btn-fc-shuffle" class="btn btn-outline btn-sm">Trộn thẻ</button>
             <button type="button" id="btn-fc-next" class="btn btn-outline btn-sm">Tiếp →</button>
           </div>
         </div>
@@ -743,22 +745,22 @@
 
           <div class="hw-controls">
             <button type="button" id="btn-hw-animate" class="btn btn-primary btn-sm">
-              ▶ Xem nét viết
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg> Xem nét viết
             </button>
             <button type="button" id="btn-hw-loop" class="btn btn-outline btn-sm">
-              🔁 Lặp nét
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg> Lặp nét
             </button>
             <button type="button" id="btn-hw-quiz" class="btn btn-jade btn-sm">
-              ✍️ Tự viết kiểm tra
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg> Tự viết kiểm tra
             </button>
             <button type="button" id="btn-hw-memory-quiz" class="btn btn-jade-soft btn-sm">
-              🧠 Viết theo trí nhớ (ẩn nét mờ)
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8L4.3 10.7l5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9L12 3z"/><path d="M19 15l.7 2.1L21.8 18l-2.1.7L19 20.8l-.7-2.1L16.2 18l2.1-.7L19 15z"/></svg> Viết theo trí nhớ (ẩn nét mờ)
             </button>
             <button type="button" id="btn-hw-outline" class="btn btn-outline btn-sm">
-              👁️ Ẩn/Hiện nét mờ
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg> Ẩn/Hiện nét mờ
             </button>
             <button type="button" id="btn-hw-speak" class="btn btn-outline btn-sm">
-              🔊 Phát âm
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg> Phát âm
             </button>
           </div>
 
@@ -796,15 +798,24 @@
               Luyện đủ 3 kỹ năng Nghe · Đọc · Viết với đồng hồ đếm ngược (hoặc không giới hạn thời gian), chấm điểm chi tiết và sổ tay lỗi sai.
             </p>
             <p class="muted-meta hsk30-note">
-              📘 Nội dung luyện tập theo khung HSK 3.0 (GF0025-2021). Đây là bài luyện nội bộ, <strong>không thay thế đề thi HSK chính thức</strong>.
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> Nội dung luyện tập theo khung HSK 3.0 (GF0025-2021). Đây là bài luyện nội bộ, <strong>không thay thế đề thi HSK chính thức</strong>.
             </p>
           </div>
           <button type="button" id="btn-open-mistakes" class="btn btn-outline btn-sm">
-            📒 Sổ tay lỗi sai <span id="mistakes-count-badge" class="pill-badge count-badge">0</span>
+            Sổ tay lỗi sai <span id="mistakes-count-badge" class="pill-badge count-badge">0</span>
           </button>
         </div>
 
         <div class="mock-config-grid">
+          <div class="form-field">
+            <label for="mock-exam-select">Bộ đề thi thử</label>
+            <select id="mock-exam-select" class="form-select">
+              <option value="all">Tổng hợp toàn cấp độ</option>
+              <option value="0">Đề chuẩn số 1</option>
+              <option value="1">Đề chuẩn số 2</option>
+            </select>
+          </div>
+
           <div class="form-field">
             <label for="mock-skill-select">Kỹ năng luyện thi</label>
             <select id="mock-skill-select" class="form-select">
@@ -827,14 +838,14 @@
 
         <div class="mock-lobby-actions">
           <button type="button" id="btn-start-mock" class="btn btn-primary">
-            🚀 Bắt đầu làm bài
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg> Bắt đầu làm bài
           </button>
           <button type="button" id="btn-ai-gen-mock" class="btn btn-jade">
-            ✨ AI tạo đề mới
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8L4.3 10.7l5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9L12 3z"/><path d="M19 15l.7 2.1L21.8 18l-2.1.7L19 20.8l-.7-2.1L16.2 18l2.1-.7L19 15z"/></svg> AI tạo đề mới
           </button>
         </div>
         <div class="mock-history-box">
-          <h4 class="section-heading">📈 Lịch sử &amp; So sánh điểm các lần thi</h4>
+          <h4 class="section-heading"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg> Lịch sử &amp; So sánh điểm các lần thi</h4>
           <div id="mock-score-history" class="mock-score-history"></div>
         </div>
       </div>
@@ -897,16 +908,16 @@
             <option value="Kinh tế">Kinh tế &amp; Công việc</option>
           </select>
           <button type="button" id="btn-ai-gen-news" class="btn btn-jade btn-sm">
-            ✨ AI tạo bài đọc theo trình độ
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8L4.3 10.7l5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9L12 3z"/><path d="M19 15l.7 2.1L21.8 18l-2.1.7L19 20.8l-.7-2.1L16.2 18l2.1-.7L19 15z"/></svg> AI tạo bài đọc theo trình độ
           </button>
         </div>
 
         <div class="toolbar-group">
           <button type="button" id="btn-news-speak" class="btn btn-primary btn-sm">
-            🔊 Nghe bài đọc
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg> Nghe bài đọc
           </button>
           <button type="button" id="btn-news-stop" class="btn btn-outline btn-sm">
-            ⏹ Dừng đọc
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg> Dừng đọc
           </button>
           <button type="button" id="news-speed-toggle" class="btn btn-outline btn-sm">
             Tốc độ: 1.0x
@@ -958,7 +969,7 @@
               Tốc độ: 1.0x
             </button>
             <button type="button" id="btn-chat-start" class="btn btn-primary btn-sm">
-              🎬 Bắt đầu hội thoại mới
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg> Bắt đầu hội thoại mới
             </button>
           </div>
         </aside>
@@ -974,25 +985,25 @@
             </div>
 
             <div class="chat-header-actions">
-              <span id="chat-reflex-timer" class="pill-badge chat-reflex-timer hidden" aria-live="polite">⏱ 30s</span>
+              <span id="chat-reflex-timer" class="pill-badge chat-reflex-timer hidden" aria-live="polite"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg> 30s</span>
               <button type="button" id="btn-chat-summary" class="btn btn-jade-soft btn-sm">
-                📊 Chấm điểm &amp; Tổng kết
+                <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg> Chấm điểm &amp; Tổng kết
               </button>
               <button type="button" id="btn-chat-clear" class="btn btn-outline btn-sm">
-                🗑 Xóa hội thoại
+                <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Xóa hội thoại
               </button>
             </div>
           </div>
 
           <div id="ai-role-selector" class="ai-role-bar" role="group" aria-label="Chọn vai trò AI Companion">
-            <button type="button" class="btn btn-outline btn-xs" data-ai-role="tutor">🎓 AI Tutor</button>
-            <button type="button" class="btn btn-primary btn-xs" data-ai-role="partner">🗣️ Speaking Partner</button>
-            <button type="button" class="btn btn-outline btn-xs" data-ai-role="advisor">🧭 Learning Advisor</button>
-            <button type="button" class="btn btn-outline btn-xs" data-ai-role="companion">🌱 Companion</button>
-            <span id="ai-cache-indicator" class="pill-badge hidden">⚡ Cache D1 (0 lượt)</span>
+            <button type="button" class="btn btn-outline btn-xs" data-ai-role="tutor"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg> AI Tutor</button>
+            <button type="button" class="btn btn-primary btn-xs" data-ai-role="partner"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg> Speaking Partner</button>
+            <button type="button" class="btn btn-outline btn-xs" data-ai-role="advisor"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg> Learning Advisor</button>
+            <button type="button" class="btn btn-outline btn-xs" data-ai-role="companion"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg> Companion</button>
+            <span id="ai-cache-indicator" class="pill-badge hidden"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg> Cache D1 (0 lượt)</span>
           </div>
           <p class="ai-ethics-note muted-meta">
-            🤖 Trợ lý học tập AI kỹ thuật số (không phải con người) — hỗ trợ học tập an toàn cho mọi độ tuổi.
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8V4H8"/><line x1="9" y1="14" x2="9.01" y2="14"/><line x1="15" y1="14" x2="15.01" y2="14"/></svg> Trợ lý học tập AI kỹ thuật số (không phải con người) — hỗ trợ học tập an toàn cho mọi độ tuổi.
           </p>
 
           <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
@@ -1002,7 +1013,7 @@
           <div id="chat-suggestions-bar" class="chat-suggestions-bar hidden">
             <div class="chat-suggestions-head">
               <button type="button" id="btn-chat-toggle-hints" class="btn btn-outline btn-xs">
-                💡 Xem gợi ý trả lời
+                <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg> Xem gợi ý trả lời
               </button>
               <span class="muted-meta">Bấm vào câu gợi ý để điền nhanh</span>
             </div>
@@ -1016,14 +1027,14 @@
               class="btn btn-outline btn-sm chat-mic-btn"
               title="Nói tiếng Trung qua micro (zh-CN)"
             >
-              🎤 Nói
+              Nói
             </button>
             <label for="chat-input" class="sr-only">Nhập câu trả lời tiếng Trung hoặc Pinyin</label>
             <textarea
               id="chat-input"
               class="form-input chat-input"
               rows="2"
-              placeholder="Nhập tiếng Trung, Pinyin hoặc bấm 🎤 để nói... (Enter để gửi)"
+              placeholder="Nhập tiếng Trung, Pinyin hoặc bấm để nói... (Enter để gửi)"
             ></textarea>
             <button type="button" id="btn-chat-send" class="btn btn-primary btn-sm chat-send-btn">
               Gửi ➤
@@ -1071,14 +1082,12 @@
     <div class="modal-card">
       <div class="modal-header">
         <h3 id="modal-api-title">Cấu hình Gemini API</h3>
-        <button type="button" id="btn-close-api-modal" class="btn-icon" aria-label="Đóng cửa sổ">
-          ✕
-        </button>
+        <button type="button" id="btn-close-api-modal" class="btn-icon" aria-label="Đóng cửa sổ"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
       <div class="modal-body">
         <p class="muted-meta">
-          🔒 <strong>Gemini API Key</strong> được bảo vệ tuyệt đối trên <strong>Cloudflare Worker Secrets</strong> — trình duyệt không lưu bất kỳ khóa bí mật nào.
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> <strong>Gemini API Key</strong> được bảo vệ tuyệt đối trên <strong>Cloudflare Worker Secrets</strong> — trình duyệt không lưu bất kỳ khóa bí mật nào.
         </p>
 
         <div class="form-field">
@@ -1132,9 +1141,7 @@
     <div class="modal-card modal-auth-card">
       <div class="modal-header">
         <h3 id="modal-user-auth-title">Tài khoản của bạn</h3>
-        <button type="button" id="btn-close-user-auth-modal" class="btn-icon" aria-label="Đóng cửa sổ">
-          ✕
-        </button>
+        <button type="button" id="btn-close-user-auth-modal" class="btn-icon" aria-label="Đóng cửa sổ"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
       <div class="modal-body">
@@ -1143,7 +1150,7 @@
             Bạn đang học miễn phí trên thiết bị này. Tạo tài khoản hoặc đăng nhập để đồng bộ tiến độ đám mây &amp; mở khóa 20 lượt AI/ngày.
           </p>
           <button type="button" id="btn-open-auth-overlay" class="btn btn-primary btn-sm">
-            ☁️ Đăng nhập / Đăng ký đồng bộ
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg> Đăng nhập / Đăng ký đồng bộ
           </button>
         </div>
 
@@ -1153,26 +1160,26 @@
             <div class="account-profile-meta">
               <strong id="account-profile-name">Học viên</strong>
               <span id="account-profile-username" class="muted-meta">@username</span>
-              <span id="account-sync-status" class="muted-meta">☁️ Đã đồng bộ đám mây</span>
+              <span id="account-sync-status" class="muted-meta"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg> Đã đồng bộ đám mây</span>
             </div>
           </div>
 
           <div class="account-actions">
             <button type="button" id="btn-sync-progress-now" class="btn btn-jade btn-sm">
-              ☁️ Đồng bộ ngay
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg> Đồng bộ ngay
             </button>
             <button type="button" id="btn-user-export-json" class="btn btn-outline btn-sm">
-              📤 Xuất sao lưu của tôi
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Xuất sao lưu của tôi
             </button>
             <button type="button" id="btn-user-import-json" class="btn btn-outline btn-sm">
-              📥 Khôi phục sao lưu
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Khôi phục sao lưu
             </button>
             <input type="file" id="input-user-import-json" accept=".json" hidden />
             <button type="button" id="btn-toggle-change-pass" class="btn btn-outline btn-sm">
-              🔑 Đổi mật khẩu
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> Đổi mật khẩu
             </button>
             <button type="button" id="btn-user-logout" class="btn btn-outline btn-sm">
-              🚪 Đăng xuất
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8L4.3 10.7l5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9L12 3z"/><path d="M19 15l.7 2.1L21.8 18l-2.1.7L19 20.8l-.7-2.1L16.2 18l2.1-.7L19 15z"/></svg> Đăng xuất
             </button>
           </div>
 
@@ -1217,11 +1224,11 @@
 
           <div class="delete-account-section">
             <button type="button" id="btn-toggle-delete-account" class="btn btn-outline btn-sm btn-danger-outline">
-              🗑️ Xóa vĩnh viễn tài khoản của tôi
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Xóa vĩnh viễn tài khoản của tôi
             </button>
             <div id="panel-delete-account" class="delete-account-box hidden">
               <p class="muted-meta" style="margin:0;">
-                ⚠️ Thao tác này xóa vĩnh viễn tài khoản và toàn bộ tiến độ trên đám mây D1. Khuyên bạn <strong>Xuất sao lưu JSON</strong> trước khi xóa.
+                <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Thao tác này xóa vĩnh viễn tài khoản và toàn bộ tiến độ trên đám mây D1. Khuyên bạn <strong>Xuất sao lưu JSON</strong> trước khi xóa.
               </p>
               <div class="form-field">
                 <label for="input-delete-acc-pass">Nhập mật khẩu hiện tại để xác nhận</label>
@@ -1244,19 +1251,19 @@
           <strong class="muted-meta">Công cụ học tập &amp; Trợ lý AI</strong>
           <div class="account-actions">
             <span id="ai-quota-badge" class="pill-badge ai-quota-pill hidden" title="Hạn mức AI miễn phí hôm nay">
-              🤖 AI: --/20
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8V4H8"/><line x1="9" y1="14" x2="9.01" y2="14"/><line x1="15" y1="14" x2="15.01" y2="14"/></svg> AI: --/20
             </span>
             <button type="button" id="btn-open-placement" class="btn btn-outline btn-sm">
-              🎯 Kiểm tra đầu vào
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg> Kiểm tra đầu vào
             </button>
             <button type="button" id="btn-reopen-onboarding" class="btn btn-outline btn-sm">
-              🎓 Chọn lại lộ trình đầu
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg> Chọn lại lộ trình đầu
             </button>
             <button type="button" id="btn-export-json" class="btn btn-outline btn-sm admin-only">
-              📤 Xuất JSON (Admin)
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Xuất JSON (Admin)
             </button>
             <button type="button" id="btn-import-json" class="btn btn-outline btn-sm admin-only">
-              📥 Nhập JSON (Admin)
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Nhập JSON (Admin)
             </button>
             <input type="file" id="input-import-json" accept=".json" hidden />
             <button type="button" id="btn-open-api-modal" class="btn btn-outline btn-sm btn-api admin-only">
@@ -1264,7 +1271,7 @@
               <span>Gemini AI</span>
             </button>
             <button type="button" id="btn-role-auth" class="btn btn-outline btn-sm btn-role-auth admin-only">
-              🔐 Admin
+              Admin
             </button>
           </div>
         </div>
@@ -1283,7 +1290,7 @@
     <div class="modal-card">
       <div class="modal-header">
         <h3 id="modal-display-title">Aa Cài đặt Hiển thị &amp; Trợ năng</h3>
-        <button type="button" id="btn-close-display-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+        <button type="button" id="btn-close-display-modal" class="btn-icon" aria-label="Đóng cửa sổ"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="modal-body">
         <div class="form-field">
@@ -1304,10 +1311,10 @@
         <div class="form-field">
           <label for="select-age-group">Nhóm người học</label>
           <select id="select-age-group" class="form-select">
-            <option value="beginner">🌱 Người mới bắt đầu từ số 0</option>
-            <option value="student">🎒 Học sinh / Thiếu nhi</option>
-            <option value="exam">🎓 Sinh viên luyện thi HSK</option>
-            <option value="senior_work">👓 Người đi làm / Người lớn tuổi</option>
+            <option value="beginner">Người mới bắt đầu từ số 0</option>
+            <option value="student">Học sinh / Thiếu nhi</option>
+            <option value="exam">Sinh viên luyện thi HSK</option>
+            <option value="senior_work">Người đi làm / Người lớn tuổi</option>
           </select>
         </div>
 
@@ -1315,28 +1322,28 @@
           <label>Hiển thị Pinyin &amp; Nghĩa trên bài học</label>
           <div class="display-quick-toggles">
             <button type="button" id="btn-toggle-pinyin" class="btn btn-outline btn-sm" aria-pressed="true">
-              🙈 Ẩn Pinyin
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg> Ẩn Pinyin
             </button>
             <button type="button" id="btn-toggle-meaning" class="btn btn-outline btn-sm" aria-pressed="true">
-              🙈 Ẩn Nghĩa
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg> Ẩn Nghĩa
             </button>
           </div>
         </div>
 
         <div class="offline-media-box" id="offline-media-box">
           <div class="offline-media-head">
-            <strong>📦 Bộ nhớ đệm Âm thanh &amp; Nét chữ Offline</strong>
+            <strong>Bộ nhớ đệm Âm thanh &amp; Nét chữ Offline</strong>
             <span id="offline-media-stats" class="muted">Đang kiểm tra dung lượng...</span>
           </div>
           <p class="muted offline-media-hint">Âm thanh Pinyin Cấp 0 (~8 MB) chỉ được tải khi bạn bấm nút bên dưới, không tự tải ngầm gây đầy bộ nhớ.</p>
           <div class="offline-media-actions">
-            <button type="button" id="btn-download-pinyin-pack" class="btn btn-primary btn-sm">📥 Tải gói Pinyin Cấp 0 Offline (~8 MB · lô 20)</button>
-            <button type="button" id="btn-clear-media-cache" class="btn btn-outline btn-sm">🗑️ Xóa bộ nhớ đệm Offline (giữ nguyên SRS)</button>
+            <button type="button" id="btn-download-pinyin-pack" class="btn btn-primary btn-sm"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Tải gói Pinyin Cấp 0 Offline (~8 MB · lô 20)</button>
+            <button type="button" id="btn-clear-media-cache" class="btn btn-outline btn-sm"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Xóa bộ nhớ đệm Offline (giữ nguyên SRS)</button>
           </div>
           <div id="pinyin-dl-progress" class="pinyin-dl-progress" aria-live="polite"></div>
         </div>
         <div id="offline-sync-indicator" class="hsk30-note" role="status">
-          🌐 Trạng thái mạng: Trực tuyến · Sẵn sàng lưu ngoại tuyến (IndexedDB)
+          <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/></svg> Trạng thái mạng: Trực tuyến · Sẵn sàng lưu ngoại tuyến (IndexedDB)
         </div>
       </div>
     </div>
@@ -1353,12 +1360,10 @@
     <div class="modal-card modal-admin-users-card">
       <div class="modal-header">
         <div class="admin-users-title-wrap">
-          <h3 id="modal-admin-users-title">👥 Quản lý người dùng</h3>
+          <h3 id="modal-admin-users-title">Quản lý người dùng</h3>
           <span id="admin-users-count-badge" class="pill-badge">0 tài khoản</span>
         </div>
-        <button type="button" id="btn-close-admin-users-modal" class="btn-icon" aria-label="Đóng cửa sổ">
-          ✕
-        </button>
+        <button type="button" id="btn-close-admin-users-modal" class="btn-icon" aria-label="Đóng cửa sổ"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
       <div class="modal-body">
@@ -1371,7 +1376,7 @@
             autocomplete="off"
           />
           <button type="button" id="btn-admin-users-refresh" class="btn btn-outline btn-sm">
-            🔄 Tải lại
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg> Tải lại
           </button>
         </div>
 
@@ -1385,8 +1390,8 @@
   <div id="modal-placement" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-placement-title">
     <div class="modal-card modal-wide-card">
       <div class="modal-header">
-        <h3 id="modal-placement-title">🎯 Đánh giá năng lực &amp; Mục tiêu HSK</h3>
-        <button type="button" id="btn-close-placement-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+        <h3 id="modal-placement-title"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg> Đánh giá năng lực &amp; Mục tiêu HSK</h3>
+        <button type="button" id="btn-close-placement-modal" class="btn-icon" aria-label="Đóng cửa sổ"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div id="placement-modal-body" class="modal-body"></div>
     </div>
@@ -1396,8 +1401,8 @@
   <div id="modal-unit-lesson" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-unit-title">
     <div class="modal-card modal-wide-card">
       <div class="modal-header">
-        <h3 id="modal-unit-title">📘 Bài học Unit</h3>
-        <button type="button" id="btn-close-unit-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+        <h3 id="modal-unit-title"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> Bài học Unit</h3>
+        <button type="button" id="btn-close-unit-modal" class="btn-icon" aria-label="Đóng cửa sổ"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div id="unit-lesson-modal-body" class="modal-body"></div>
     </div>
@@ -1407,8 +1412,8 @@
   <div id="modal-notifications" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-notif-title">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="modal-notif-title">🔔 Thông báo &amp; Mục tiêu tuần</h3>
-        <button type="button" id="btn-close-notif-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+        <h3 id="modal-notif-title"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg> Thông báo &amp; Mục tiêu tuần</h3>
+        <button type="button" id="btn-close-notif-modal" class="btn-icon" aria-label="Đóng cửa sổ"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div id="notifications-modal-body" class="modal-body"></div>
     </div>
@@ -1418,16 +1423,17 @@
   <div id="modal-admin-console" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-admin-console-title">
     <div class="modal-card modal-wide-card">
       <div class="modal-header">
-        <h3 id="modal-admin-console-title">🛡️ Quản trị nâng cao &amp; Kiểm duyệt AI</h3>
-        <button type="button" id="btn-close-admin-console" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+        <h3 id="modal-admin-console-title"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> Quản trị nâng cao &amp; Kiểm duyệt AI</h3>
+        <button type="button" id="btn-close-admin-console" class="btn-icon" aria-label="Đóng cửa sổ"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="modal-body">
         <div class="admin-console-tabs" role="tablist">
-          <button type="button" class="btn btn-sm btn-primary" data-admin-tab="reviews">📋 Duyệt học liệu AI</button>
-          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="reports">🚩 Báo lỗi nội dung</button>
-          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="cms">📚 Học liệu CMS (HSK 3.0)</button>
-          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="audit">🧾 Nhật ký Admin</button>
-          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="aiusage">🤖 Thống kê AI</button>
+          <button type="button" class="btn btn-sm btn-primary" data-admin-tab="reviews"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Duyệt học liệu AI</button>
+          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="reports"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg> Báo lỗi nội dung</button>
+          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="cms"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h7a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/><path d="M22 4h-7a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h8z"/></svg> Học liệu CMS (HSK 3.0)</button>
+          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="knowledge_cms"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h7a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/><path d="M22 4h-7a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h8z"/></svg> Thư viện CMS</button>
+          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="audit"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg> Nhật ký Admin</button>
+          <button type="button" class="btn btn-sm btn-outline" data-admin-tab="aiusage"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8V4H8"/><line x1="9" y1="14" x2="9.01" y2="14"/><line x1="15" y1="14" x2="15.01" y2="14"/></svg> Thống kê AI</button>
         </div>
         <div id="admin-console-body" class="admin-console-body"></div>
       </div>
@@ -1438,8 +1444,8 @@
   <div id="modal-content-report" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-cr-title">
     <div class="modal-card modal-settings-card">
       <div class="modal-header">
-        <h3 id="modal-cr-title">🚩 Báo lỗi học liệu</h3>
-        <button type="button" id="btn-close-cr-modal" class="btn-icon" aria-label="Đóng cửa sổ">✕</button>
+        <h3 id="modal-cr-title"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg> Báo lỗi học liệu</h3>
+        <button type="button" id="btn-close-cr-modal" class="btn-icon" aria-label="Đóng cửa sổ"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="modal-body">
         <div id="cr-item-summary" class="hsk30-note" style="margin-bottom:0.75rem;">Đang chọn mục học liệu...</div>
@@ -1463,7 +1469,7 @@
         <div id="cr-status" class="auth-status-msg" role="status" aria-live="polite"></div>
         <div class="modal-actions-row">
           <button type="button" id="btn-cr-cancel" class="btn btn-outline btn-sm">Hủy</button>
-          <button type="button" id="btn-cr-submit" class="btn btn-primary btn-sm">📨 Gửi báo lỗi</button>
+          <button type="button" id="btn-cr-submit" class="btn btn-primary btn-sm"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Gửi báo lỗi</button>
         </div>
       </div>
     </div>

@@ -20,8 +20,10 @@
   let placementAnswers = {};
   let placementResult = null;
   let activeUnitId = null;
+  let unitVocabExpanded = false;
   let unitQuizAnswers = {};
   let unitQuizResult = null;
+  const lastUnitProgressMap = new Map();
   let listeningIndex = 0;
   let listeningSpeed = 1.0;
   let listeningShowTranscript = false;
@@ -46,6 +48,16 @@
 
   function esc(str) {
     return bridge ? bridge.escapeHtml(str) : String(str ?? '');
+  }
+
+  function ico(name, size = 15, className = '') {
+    return root.HSKIcons ? root.HSKIcons.svg(name, { size, className }) : '';
+  }
+
+  function gameFx(el, isCorrect, xpLabel = '+10 XP') {
+    if (root.HSKIcons && typeof root.HSKIcons.triggerAnswerFeedback === 'function') {
+      root.HSKIcons.triggerAnswerFeedback(el, isCorrect, xpLabel);
+    }
   }
 
   async function apiFetch(path, options = {}) {
@@ -116,12 +128,12 @@
           <p class="muted-meta">${esc(rec.reason)}</p>
           <div class="action-hero-cta">
             <button type="button" class="btn btn-primary" data-dash-go="${esc(rec.actionTab)}">
-              ▶ ${esc(rec.ctaLabel)}
+              ${esc(rec.ctaLabel)}
             </button>
             ${
               rec.actionTab === 'placement'
-                ? `<button type="button" class="btn btn-outline btn-sm" data-dash-go="learn">🗺️ Xem lộ trình HSK ${lvl}</button>`
-                : `<button type="button" class="btn btn-outline btn-sm" id="btn-dash-placement">🎯 Kiểm tra đầu vào</button>`
+                ? `<button type="button" class="btn btn-outline btn-sm" data-dash-go="learn">${ico('map', 14)} Xem lộ trình HSK ${lvl}</button>`
+                : `<button type="button" class="btn btn-outline btn-sm" id="btn-dash-placement">${ico('target', 14)} Kiểm tra đầu vào</button>`
             }
           </div>
         </div>
@@ -133,7 +145,7 @@
               <strong>${plan.todayCards} / ${plan.cardsGoal}</strong>
             </div>
             <div class="progress-track">
-              <div class="progress-fill progress-red" style="width: ${plan.cardsPct}%"></div>
+              <div class="progress-fill progress-red" style="--prog-scale: ${(Math.max(0, Math.min(100, plan.cardsPct)) / 100).toFixed(3)}; transform: scaleX(${(Math.max(0, Math.min(100, plan.cardsPct)) / 100).toFixed(3)});"></div>
             </div>
           </div>
           <div class="daily-goal-card">
@@ -142,7 +154,7 @@
               <strong>${Math.round(plan.todayMinutes)} / ${plan.minutesGoal} phút</strong>
             </div>
             <div class="progress-track">
-              <div class="progress-fill progress-jade" style="width: ${plan.minutesPct}%"></div>
+              <div class="progress-fill progress-jade" style="--prog-scale: ${(Math.max(0, Math.min(100, plan.minutesPct)) / 100).toFixed(3)}; transform: scaleX(${(Math.max(0, Math.min(100, plan.minutesPct)) / 100).toFixed(3)});"></div>
             </div>
           </div>
           <div class="daily-goal-card">
@@ -151,7 +163,7 @@
               <strong>${plan.activeDays7d} / ${plan.weeklyGoalDays} ngày</strong>
             </div>
             <div class="progress-track">
-              <div class="progress-fill progress-jade" style="width: ${Math.min(100, Math.round((plan.activeDays7d / Math.max(1, plan.weeklyGoalDays)) * 100))}%"></div>
+              <div class="progress-fill progress-jade" style="--prog-scale: ${(Math.min(100, Math.round((plan.activeDays7d / Math.max(1, plan.weeklyGoalDays)) * 100)) / 100).toFixed(3)}; transform: scaleX(${(Math.min(100, Math.round((plan.activeDays7d / Math.max(1, plan.weeklyGoalDays)) * 100)) / 100).toFixed(3)});"></div>
             </div>
           </div>
         </div>
@@ -159,28 +171,28 @@
 
       <div class="action-quick-grid">
         <button type="button" class="quick-action-card card" data-dash-go="learn">
-          <div class="qa-icon">🗺️</div>
+          <div class="qa-icon">${ico('map', 14)} </div>
           <div class="qa-body">
             <strong>Lộ trình HSK ${lvl}</strong>
             <span>${pathInfo.completedUnits}/${pathInfo.totalUnits} Unit (${pathInfo.progressPct}%)</span>
           </div>
         </button>
         <button type="button" class="quick-action-card card" data-dash-go="flashcards">
-          <div class="qa-icon">🃏</div>
+          <div class="qa-icon">${ico('layers', 14)} </div>
           <div class="qa-body">
             <strong>Ôn tập SRS đa chiều</strong>
             <span>${plan.dueCount} thẻ đến hạn hôm nay</span>
           </div>
         </button>
         <button type="button" class="quick-action-card card" data-dash-go="listening">
-          <div class="qa-icon">🎧</div>
+          <div class="qa-icon">${ico('headphones', 14)} </div>
           <div class="qa-body">
             <strong>Phòng luyện nghe</strong>
             <span>Nghe chọn nghĩa &amp; chép chính tả</span>
           </div>
         </button>
         <button type="button" class="quick-action-card card" data-dash-go="writinglab">
-          <div class="qa-icon">✍️</div>
+          <div class="qa-icon">${ico('edit', 14)} </div>
           <div class="qa-body">
             <strong>Phòng luyện viết</strong>
             <span>Đặt câu, chấm AI &amp; viết nét</span>
@@ -194,13 +206,19 @@
         if (!rec || !rec.needed) return '';
         return `
           <div class="card recovery-card">
-            <div>
-              <span class="pill-badge">🌱 Kế hoạch quay lại nhẹ nhàng</span>
+            <div style="flex:1 1 280px;">
+              <span class="pill-badge">${ico('compass', 14)} AI Bạn đồng hành (Companion)</span>
               <p style="margin:0.45rem 0 0;">${esc(rec.message)}</p>
+              <div class="toolbar-group" style="margin-top:0.55rem;flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-xs" data-companion-pack="5">${ico('zap', 14)} Gói 5 phút</button>
+                <button type="button" class="btn btn-jade btn-xs" data-companion-pack="10">${ico('compass', 14)} Gói 10 phút</button>
+                <button type="button" class="btn btn-outline btn-xs" data-companion-pack="15">${ico('book', 14)} Gói 15 phút</button>
+                <button type="button" id="btn-start-recovery-batch" class="btn btn-primary btn-xs">
+                  Ôn nhẹ ${rec.recommendedBatchSize} thẻ ngay
+                </button>
+              </div>
+              <div id="companion-pack-slot" class="ai-tutor-slot hidden" aria-live="polite" style="margin-top:0.6rem;"></div>
             </div>
-            <button type="button" id="btn-start-recovery-batch" class="btn btn-jade btn-sm">
-              ▶ Ôn nhẹ ${rec.recommendedBatchSize} thẻ ngay
-            </button>
           </div>
         `;
       })()}
@@ -228,7 +246,7 @@
           <div class="commitment-grid">
             <section class="card contract-card" aria-label="Cam kết học tập">
               <div class="unit-sec-head">
-                <h3 class="section-heading">📜 Cam kết học tập (Learning Contract)</h3>
+                <h3 class="section-heading">Cam kết học tập (Learning Contract)</h3>
                 <span class="pill-badge">Không áp lực streak</span>
               </div>
               <div class="mock-config-grid">
@@ -259,13 +277,13 @@
                 <input type="text" id="contract-note" class="form-input" maxlength="280" placeholder="Ví dụ: Học đều 20 phút mỗi tối để đọc hiểu tài liệu công việc..." value="${esc(contract.note || '')}" />
               </div>
               <div>
-                <button type="button" id="btn-save-contract" class="btn btn-primary btn-sm">💾 Lưu cam kết tuần</button>
+                <button type="button" id="btn-save-contract" class="btn btn-primary btn-sm">${ico('save', 14)} Lưu cam kết tuần</button>
               </div>
             </section>
 
             <section class="card journal-card" aria-label="Nhật ký học tập">
               <div class="unit-sec-head">
-                <h3 class="section-heading">📓 Nhật ký học tập (Learning Journal)</h3>
+                <h3 class="section-heading">Nhật ký học tập (Learning Journal)</h3>
                 <span class="pill-badge">${journals.length} ghi chú</span>
               </div>
               <div class="form-field">
@@ -274,7 +292,7 @@
               </div>
               <div class="toolbar-group" style="margin-bottom:0.65rem;">
                 <input type="text" id="journal-tags" class="form-input" style="flex:1 1 160px;" placeholder="Thẻ gắn (vd: Ngữ pháp, Thanh 3)" />
-                <button type="button" id="btn-add-journal" class="btn btn-jade btn-sm">✍️ Lưu nhật ký</button>
+                <button type="button" id="btn-add-journal" class="btn btn-jade btn-sm">${ico('edit', 14)} Lưu nhật ký</button>
               </div>
               <div class="journal-list">${journalHtml}</div>
             </section>
@@ -360,7 +378,7 @@
         </div>
         <div class="placement-save-row">
           <button type="button" class="btn btn-outline btn-sm" id="btn-save-onboarding-only">
-            💾 Lưu mục tiêu (không cần làm test)
+            ${ico('save', 14)} Lưu mục tiêu (không cần làm test)
           </button>
         </div>
       </div>
@@ -392,27 +410,33 @@
         grammar: 'Ngữ pháp',
         reading: 'Đọc hiểu',
       };
+      const targetLevelLabel = placementResult.recommendedLevel === 0 ? 'Cấp 0 (Pinyin & Thanh điệu)' : `HSK ${placementResult.recommendedLevel}`;
       body.innerHTML = `
         ${onboardingHtml}
         ${disclaimerHtml}
         <div class="placement-result-card">
-          <div class="placement-score-badge">Kết quả: ${placementResult.score} / ${placementResult.total} câu đúng</div>
-          <h3>Đề xuất trình độ phù hợp: <span class="stat-highlight">HSK ${placementResult.recommendedLevel}</span></h3>
+          <div class="placement-score-badge">
+            Tổng: ${placementResult.score} / ${placementResult.total} câu đúng
+            (Phần 1 Nghe: ${placementResult.listeningScore ?? 0}/${placementResult.listeningTotal ?? 5} · Phần 2 Đọc/NP: ${placementResult.readingScore ?? 0}/${placementResult.readingTotal ?? 12})
+          </div>
+          <h3>Đề xuất trình độ phù hợp: <span class="stat-highlight">${targetLevelLabel}</span></h3>
           <p class="muted-meta">Kỹ năng cần ưu tiên củng cố nhất: <strong>${esc(skillNames[placementResult.weakestSkill] || placementResult.weakestSkill)}</strong>.</p>
           <div class="placement-level-bars">
-            ${[1, 2, 3, 4, 5, 6]
+            ${[0, 1, 2, 3, 4, 5, 6]
               .map((l) => {
                 const lv = placementResult.perLevel[l];
-                return `<span class="pill-badge ${lv.correct === lv.total ? 'srs-mastered' : ''}">HSK ${l}: ${lv.correct}/${lv.total}</span>`;
+                if (!lv || !lv.total) return '';
+                const lbl = l === 0 ? 'Pinyin' : `HSK ${l}`;
+                return `<span class="pill-badge ${lv.correct === lv.total ? 'srs-mastered' : ''}">${lbl}: ${lv.correct}/${lv.total}</span>`;
               })
               .join('')}
           </div>
           <div class="action-hero-cta">
             <button type="button" class="btn btn-primary" id="btn-apply-placement-level">
-              ✅ Áp dụng HSK ${placementResult.recommendedLevel} &amp; Vào lộ trình
+              ${ico('check-circle', 14)} Áp dụng ${targetLevelLabel} &amp; Vào lộ trình
             </button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-retry-placement">
-              🔄 Làm lại bài test
+              ${ico('refresh', 14)} Làm lại bài test
             </button>
           </div>
         </div>
@@ -426,10 +450,10 @@
         (q, idx) => `
         <div class="placement-q-card">
           <div class="question-meta-row">
-            <span class="pill-badge">Câu ${idx + 1}/12 · HSK ${q.level}</span>
+            <span class="pill-badge">Phần ${q.part || (q.skill === 'listening' ? 1 : 2)} · Câu ${idx + 1}/${questions.length} · ${q.level === 0 ? 'Pinyin' : `HSK ${q.level}`}</span>
             ${
               q.audioText
-                ? `<button type="button" class="btn btn-outline btn-xs" data-pl-speak="${esc(q.audioText)}">🔊 Nghe audio</button>`
+                ? `<button type="button" class="btn btn-outline btn-xs" data-pl-speak="${esc(q.audioText)}">${ico('volume', 14)} Nghe câu hỏi</button>`
                 : ''
             }
           </div>
@@ -451,11 +475,11 @@
       ${onboardingHtml}
       ${disclaimerHtml}
       <div class="placement-quiz-section">
-        <h4>2. Bài kiểm tra đầu vào (12 câu từ HSK 1 đến HSK 6)</h4>
+        <h4>2. Bài kiểm tra đầu vào 2 phần (${questions.length} câu: Phần 1 Nghe/Pinyin + Phần 2 Đọc/Ngữ pháp HSK 1–6)</h4>
         <div class="placement-questions-list">${qHtml}</div>
         <div class="placement-submit-bar">
           <button type="button" class="btn btn-primary" id="btn-submit-placement">
-            🚀 Chấm điểm &amp; Xếp trình độ
+            ${ico('compass', 14)} Chấm điểm &amp; Xếp trình độ
           </button>
         </div>
       </div>
@@ -497,13 +521,19 @@
     const path = root.HSKCurriculum.buildLearningPath(lvl, levelData, state);
 
     const unitsHtml = path.units
-      .map((u) => {
+      .map((u, uIdx) => {
+        const totalVocab = Array.isArray(u.vocab) ? u.vocab.length : 0;
+        const masteredCount = Math.min(totalVocab, Number(u.masteredVocabCount) || 0);
+        const prevPct = lastUnitProgressMap.has(u.id) ? lastUnitProgressMap.get(u.id) : u.progressPct;
+        const shouldShimmer = lastUnitProgressMap.has(u.id) && u.progressPct > prevPct;
+        lastUnitProgressMap.set(u.id, u.progressPct);
+
         const statusLabel =
           u.status === 'completed'
-            ? '✅ Hoàn thành'
+            ? `${ico('check-circle', 14)} Hoàn thành`
             : u.status === 'active'
-            ? '▶ Đang học'
-            : '🔒 Chưa mở khóa';
+            ? `${ico('play', 14)} Đang học`
+            : `${ico('lock', 14)} Chưa mở khóa`;
         const statusCls =
           u.status === 'completed'
             ? 'unit-completed'
@@ -515,13 +545,13 @@
           .map(
             (ls) => `
             <span class="lesson-chip ${ls.done ? 'is-done' : ''}">
-              ${ls.done ? '✓' : '○'} ${esc(ls.title)}
+              ${ls.done ? ico('check', 13) : ico('compass', 13)} ${esc(ls.title)}
             </span>`
           )
           .join('');
 
         return `
-          <article class="unit-card card ${statusCls}">
+          <article class="unit-card card ${statusCls}" data-unit-id="${esc(u.id)}" style="--unit-index: ${uIdx};">
             <div class="unit-card-head">
               <div>
                 <span class="pill-badge">Unit ${u.unitNumber}</span>
@@ -530,11 +560,11 @@
               <span class="pill-badge ${u.status === 'completed' ? 'srs-mastered' : ''}">${statusLabel}</span>
             </div>
             <div class="unit-meta-row">
-              <span>Từ vựng thuộc: <strong>${u.masteredVocabCount}/${u.vocab.length}</strong></span>
+              <span>Từ vựng thuộc: <strong>${masteredCount}/${totalVocab}</strong></span>
               <span>Tiến độ Unit: <strong>${u.progressPct}%</strong></span>
             </div>
             <div class="progress-track">
-              <div class="progress-fill progress-jade" style="width: ${u.progressPct}%"></div>
+              <div class="progress-fill progress-jade ${shouldShimmer ? 'is-shimmering' : ''}" style="--prog-scale: ${(Math.max(0, Math.min(100, u.progressPct)) / 100).toFixed(3)}; transform: scaleX(${(Math.max(0, Math.min(100, u.progressPct)) / 100).toFixed(3)});"></div>
             </div>
             <div class="unit-lessons-row">${lessonsHtml}</div>
             <div class="unit-card-actions">
@@ -543,7 +573,13 @@
                 class="btn ${u.status === 'locked' ? 'btn-outline' : 'btn-primary'} btn-sm"
                 data-open-unit="${esc(u.id)}"
               >
-                ${u.status === 'completed' ? '🔁 Ôn lại Unit' : u.status === 'locked' ? '👁️ Học trước Unit' : '📖 Vào học Unit'}
+                ${
+                  u.status === 'completed'
+                    ? `${ico('refresh', 14)} Ôn lại Unit`
+                    : u.status === 'locked'
+                    ? `${ico('eye', 14)} Học trước Unit`
+                    : `${ico('book-open', 14)} Vào học Unit`
+                }
               </button>
             </div>
           </article>
@@ -560,14 +596,14 @@
           <div>
             <span class="pill-badge">Cấp 0 · Khuyên học trước Unit 1</span>
             <span class="pill-badge ${pinyinDone ? 'srs-mastered' : ''}">${
-              pinyinDone ? '✅ Đã hoàn thành Pinyin' : '🔤 Nền tảng bắt buộc'
+              pinyinDone ? `${ico('check-circle', 14)} Đã hoàn thành Pinyin` : `${ico('type', 14)} Nền tảng bắt buộc`
             }</span>
           </div>
           <h3 class="unit-title">Unit 0: Pinyin, 21 Thanh mẫu, 36 Vận mẫu &amp; 4 Thanh điệu</h3>
-          <p class="muted-meta">Làm chủ phát âm chuẩn, quy tắc biến điệu và 12 bài nghe phân biệt âm trước khi học từ vựng.</p>
+          <p class="muted-meta">Làm chủ phát âm chuẩn, quy tắc biến điệu và bài nghe phân biệt âm trước khi học từ vựng.</p>
         </div>
         <button type="button" class="btn btn-primary btn-sm" data-open-pinyin-lab="1">
-          🔤 Mở phòng luyện Pinyin
+          ${ico('type', 15)} Mở phòng luyện Pinyin
         </button>
       </div>
     `
@@ -584,7 +620,7 @@
         <div class="path-summary-box">
           <strong>${path.completedUnits} / ${path.totalUnits} Unit · ${path.progressPct}%</strong>
           <div class="progress-track">
-            <div class="progress-fill progress-red" style="width: ${path.progressPct}%"></div>
+            <div class="progress-fill progress-red" style="--prog-scale: ${(Math.max(0, Math.min(100, path.progressPct)) / 100).toFixed(3)}; transform: scaleX(${(Math.max(0, Math.min(100, path.progressPct)) / 100).toFixed(3)});"></div>
           </div>
         </div>
       </div>
@@ -597,6 +633,7 @@
     const modal = $('modal-unit-lesson');
     if (!modal || !bridge || !root.HSKCurriculum) return;
     activeUnitId = unitId;
+    unitVocabExpanded = false;
     unitQuizAnswers = {};
     unitQuizResult = null;
     renderUnitModalBody();
@@ -620,24 +657,32 @@
     if (!unit) return;
 
     if (titleEl) {
-      titleEl.textContent = `📘 Unit ${unit.unitNumber}: ${unit.title} (HSK ${unit.level})`;
+      titleEl.innerHTML = `${ico('book-open', 18)} Unit ${unit.unitNumber}: ${esc(unit.title)} (HSK ${unit.level})`;
     }
 
-    const vocabPreview = unit.vocab.slice(0, 12);
+    const srsMap = state.srs || {};
+    const totalVocab = unit.vocab.length;
+    const vocabPreview = unitVocabExpanded ? unit.vocab : unit.vocab.slice(0, 12);
     const quizQuestions = root.HSKCurriculum.buildUnitQuiz(unit, levelData.vocab);
 
     const vocabHtml = vocabPreview
-      .map(
-        (v) => `
-        <div class="unit-vocab-row">
+      .map((v) => {
+        const isMastered = srsMap[v.id]?.level === 'mastered';
+        return `
+        <div class="unit-vocab-row ${isMastered ? 'is-mastered-row' : ''}">
           <div>
             <strong class="hanzi" lang="zh-CN">${esc(v.hanzi)}</strong>
             <span class="pinyin-toggleable"> (${esc(v.pinyin)})</span>
             <div class="muted-meta meaning-toggleable">${esc(v.meaning)}</div>
           </div>
-          <button type="button" class="btn-icon" data-unit-speak="${esc(v.hanzi)}" title="Nghe phát âm">🔊</button>
-        </div>`
-      )
+          <div class="unit-vocab-row-actions">
+            <button type="button" class="btn-unit-vocab-check ${isMastered ? 'is-mastered' : ''}" data-toggle-unit-vocab="${esc(v.id)}" title="Đánh dấu đã thuộc từ này">
+              ${isMastered ? ico('check', 13) : ico('plus', 13)} ${isMastered ? 'Đã thuộc' : 'Thuộc'}
+            </button>
+            <button type="button" class="btn-icon" data-unit-speak="${esc(v.hanzi)}" title="Nghe phát âm">${ico('volume', 15)}</button>
+          </div>
+        </div>`;
+      })
       .join('');
 
     const grammarHtml = unit.grammar.length
@@ -647,7 +692,7 @@
           <div class="unit-grammar-row">
             <strong>${esc(g.title)}</strong> · <code>${esc(g.pattern || '')}</code>
             <p class="muted-meta">${esc(g.summary || g.explanation || '')}</p>
-            ${g.example ? `<div class="hanzi" lang="zh-CN">${esc(g.example)} <button type="button" class="btn-icon" data-unit-speak="${esc(g.example)}">🔊</button></div>` : ''}
+            ${g.example ? `<div class="hanzi" lang="zh-CN">${esc(g.example)} <button type="button" class="btn-icon" data-unit-speak="${esc(g.example)}" title="Nghe ví dụ">${ico('volume', 15)}</button></div>` : ''}
           </div>`
           )
           .join('')
@@ -657,8 +702,12 @@
       ? `
         <div class="placement-result-card">
           <div class="placement-score-badge">Điểm Mini-Quiz: ${unitQuizResult.score}/${unitQuizResult.total}</div>
-          <p>${unitQuizResult.passed ? '🎉 Chúc mừng! Bạn đã hoàn thành Unit này và mở khóa Unit tiếp theo.' : '💪 Hãy đạt ít nhất 60% để chốt Unit nhé.'}</p>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-unit-quiz-retry">Làm lại Mini-Quiz</button>
+          <p>${
+            unitQuizResult.passed
+              ? `${ico('award', 15)} Chúc mừng! Bạn đã hoàn thành Unit này và mở khóa Unit tiếp theo.`
+              : `${ico('target', 15)} Hãy đạt ít nhất 60% để chốt Unit nhé.`
+          }</p>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-unit-quiz-retry">${ico('refresh', 14)} Làm lại Mini-Quiz</button>
         </div>
       `
       : quizQuestions
@@ -667,7 +716,7 @@
             <div class="placement-q-card">
               <div class="question-meta-row">
                 <span class="pill-badge">Câu ${idx + 1}/${quizQuestions.length}</span>
-                ${q.audioText ? `<button type="button" class="btn btn-outline btn-xs" data-unit-speak="${esc(q.audioText)}">🔊 Nghe</button>` : ''}
+                ${q.audioText ? `<button type="button" class="btn btn-outline btn-xs" data-unit-speak="${esc(q.audioText)}">${ico('volume', 14)} Nghe</button>` : ''}
               </div>
               <p class="question-prompt">${esc(q.prompt)}</p>
               <div class="options-list">
@@ -686,19 +735,28 @@
     body.innerHTML = `
       <div class="unit-modal-section">
         <div class="unit-sec-head">
-          <h4>1. Từ vựng trọng tâm (${vocabPreview.length}/${unit.vocab.length} từ)</h4>
-          <button type="button" class="btn btn-outline btn-xs" data-mark-lesson="${esc(unit.id)}-vocab">
-            ${unit.lessons[0]?.done ? '✅ Đã học từ vựng' : '✓ Đánh dấu đã học'}
-          </button>
+          <h4>1. Từ vựng Unit (Đã thuộc ${unit.masteredVocabCount}/${totalVocab} từ)</h4>
+          <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+            ${
+              totalVocab > 12
+                ? `<button type="button" class="btn btn-ghost btn-xs" id="btn-unit-vocab-expand">${
+                    unitVocabExpanded ? 'Thu gọn (12 từ)' : `Xem toàn bộ ${totalVocab} từ`
+                  }</button>`
+                : ''
+            }
+            <button type="button" class="btn btn-outline btn-xs" data-mark-lesson="${esc(unit.id)}-vocab">
+              ${unit.lessons[0]?.done ? `${ico('check-circle', 13)} Đã học từ vựng` : `${ico('check', 13)} Đánh dấu đã thuộc tất cả`}
+            </button>
+          </div>
         </div>
         <div class="unit-vocab-grid">${vocabHtml}</div>
       </div>
 
       <div class="unit-modal-section">
         <div class="unit-sec-head">
-          <h4>2. Điểm ngữ pháp</h4>
+          <h4>2. Điểm ngữ pháp (${unit.grammar.length} điểm)</h4>
           <button type="button" class="btn btn-outline btn-xs" data-mark-lesson="${esc(unit.id)}-grammar">
-            ${unit.lessons[1]?.done ? '✅ Đã nắm ngữ pháp' : '✓ Đánh dấu đã nắm'}
+            ${unit.lessons[1]?.done ? `${ico('check-circle', 13)} Đã nắm ngữ pháp` : `${ico('check', 13)} Đánh dấu đã nắm`}
           </button>
         </div>
         ${grammarHtml}
@@ -708,14 +766,14 @@
         <div class="unit-sec-head">
           <h4>3. Mini-Quiz chốt Unit</h4>
           <button type="button" class="btn btn-outline btn-xs" data-mark-lesson="${esc(unit.id)}-practice">
-            ${unit.lessons[2]?.done ? '✅ Đã luyện nghe' : '✓ Đánh dấu đã luyện nghe'}
+            ${unit.lessons[2]?.done ? `${ico('check-circle', 13)} Đã luyện nghe` : `${ico('check', 13)} Đánh dấu đã luyện nghe`}
           </button>
         </div>
         <div class="placement-questions-list">${quizHtml}</div>
         ${
           !unitQuizResult && quizQuestions.length
             ? `<div class="placement-submit-bar">
-                <button type="button" class="btn btn-primary" id="btn-submit-unit-quiz">✅ Nộp Mini-Quiz chốt Unit</button>
+                <button type="button" class="btn btn-primary" id="btn-submit-unit-quiz">${ico('check-circle', 15)} Nộp Mini-Quiz chốt Unit</button>
               </div>`
             : ''
         }
@@ -742,11 +800,11 @@
     const pinyinDone = Boolean(state.completedLessons?.['pinyin-foundation']);
 
     const tabs = [
-      { id: 'tones', label: '🎵 4 Thanh điệu & Thanh nhẹ' },
-      { id: 'initials', label: '🔤 21 Thanh mẫu' },
-      { id: 'finals', label: '🗣️ 36 Vận mẫu' },
-      { id: 'chart', label: `📊 Bảng ${Number(pyData.syllableCount) || 400} âm tiết` },
-      { id: 'sandhi_drill', label: `🎧 Biến điệu & ${drills.length} bài tập (${correctCount}/${drills.length})` },
+      { id: 'tones', icon: 'music', label: '4 Thanh điệu & Thanh nhẹ' },
+      { id: 'initials', icon: 'type', label: '21 Thanh mẫu' },
+      { id: 'finals', icon: 'mic', label: '36 Vận mẫu' },
+      { id: 'chart', icon: 'grid', label: `Bảng ${Number(pyData.syllableCount) || 400} âm tiết` },
+      { id: 'sandhi_drill', icon: 'headphones', label: `Biến điệu & ${drills.length} bài tập (${correctCount}/${drills.length})` },
     ];
 
     let bodyHtml = '';
@@ -764,7 +822,7 @@
                 <div style="display:flex;align-items:baseline;gap:0.75rem;">
                   <span class="tone-sample-py">${esc(t.samplePinyin)}</span>
                   <span class="tone-sample-hz" lang="zh-CN">${esc(t.sampleHanzi)}</span>
-                  <span class="muted-meta">(${esc(t.meaning)}) · 🔊</span>
+                  <span class="muted-meta">(${esc(t.meaning)}) · ${ico('volume', 14)}</span>
                 </div>
                 <p class="pinyin-tip">${esc(t.tip)}</p>
               </button>
@@ -788,7 +846,7 @@
                     <button type="button" class="pinyin-tile" data-py-audio="${esc(it.audioFile || '')}" data-py-speak="${esc(it.exampleHanzi)}">
                       <div class="pinyin-tile-top">
                         <span class="pinyin-symbol">${esc(it.symbol)}</span>
-                        <span class="pinyin-ex">${esc(it.examplePinyin)} · ${esc(it.exampleHanzi)} 🔊</span>
+                        <span class="pinyin-ex">${esc(it.examplePinyin)} · ${esc(it.exampleHanzi)} ${ico('volume', 14)}</span>
                       </div>
                       <span class="muted-meta">Nghĩa: ${esc(it.exampleMeaning)}</span>
                       <span class="pinyin-tip">${esc(it.viTip)}</span>
@@ -815,7 +873,7 @@
                   <button type="button" class="pinyin-tile" data-py-audio="${esc(it.audioFile || '')}" data-py-speak="${esc(it.exampleHanzi)}">
                     <div class="pinyin-tile-top">
                       <span class="pinyin-symbol">${esc(it.symbol)}</span>
-                      <span class="pinyin-ex">${esc(it.examplePinyin)} · ${esc(it.exampleHanzi)} 🔊</span>
+                      <span class="pinyin-ex">${esc(it.examplePinyin)} · ${esc(it.exampleHanzi)} ${ico('volume', 14)}</span>
                     </div>
                     <span class="muted-meta">Nghĩa: ${esc(it.exampleMeaning)}</span>
                     <span class="pinyin-tip">${esc(it.viTip)}</span>
@@ -832,7 +890,7 @@
       const groups = Array.isArray(pyData.syllableChart) ? pyData.syllableChart : [];
       bodyHtml = `
         <div class="hsk30-note">
-          🔊 Bấm trực tiếp từng âm tiết để nghe audio người bản ngữ thu âm sẵn (thanh 1). Tổng hợp <strong>${Number(pyData.syllableCount) || 400}</strong> âm tiết tiêu chuẩn GF0025-2021.
+          ${ico('volume', 15)} Bấm trực tiếp từng âm tiết để nghe audio người bản ngữ thu âm sẵn (thanh 1). Tổng hợp <strong>${Number(pyData.syllableCount) || 400}</strong> âm tiết tiêu chuẩn GF0025-2021.
         </div>
         ${groups
           .map(
@@ -858,20 +916,61 @@
     } else {
       const rulesHtml = (pyData.sandhiRules || [])
         .map(
-          (r) => `
+          (r, rIdx) => `
           <article class="card sandhi-card">
             <h3 class="section-heading">${esc(r.title)}</h3>
             <span class="sandhi-formula">${esc(r.formula)}</span>
             <p class="pinyin-tip">${esc(r.explanation)}</p>
             <div class="sandhi-examples">
               ${(r.examples || [])
-                .map(
-                  (ex) => `
-                  <button type="button" class="sandhi-ex-btn" data-py-audio="${esc(ex.audioFile || '')}" data-py-speak="${esc(ex.hanzi)}">
-                    <span lang="zh-CN">${esc(ex.hanzi)}</span> (${esc(ex.writtenPinyin)} → <strong>${esc(ex.spokenPinyin)}</strong>) · ${esc(ex.meaning)} 🔊
+                .map((ex, eIdx) => {
+                  const chars = Array.from(String(ex.hanzi || '')).filter((c) => /[\u4e00-\u9fff]/.test(c));
+                  const pyParts = String(ex.writtenPinyin || '').trim().split(/\s+/).filter(Boolean);
+                  const syls =
+                    Array.isArray(ex.syllables) && ex.syllables.length
+                      ? ex.syllables
+                      : chars.map((ch, idx) => ({
+                          hanzi: ch,
+                          basePinyin: pyParts[idx] || '',
+                          sandhiPinyin: '',
+                        }));
+                  const isTwoBeat = syls.length >= 2;
+                  const sylHtml = syls
+                    .map(
+                      (s, sIdx) => `
+                      <span class="sandhi-syl" data-syl-idx="${sIdx}">
+                        <span class="sandhi-syl-hz" lang="zh-CN">${esc(s.hanzi)}</span>
+                        <span class="sandhi-syl-py">${esc(s.basePinyin)}</span>
+                      </span>`
+                    )
+                    .join('');
+                  return `
+                  <button
+                    type="button"
+                    class="sandhi-ex-btn"
+                    data-sandhi-rule="${rIdx}"
+                    data-sandhi-ex="${eIdx}"
+                    title="Bấm để nghe đối chiếu 2 nhịp (0.85x · Âm lượng tối đa)"
+                  >
+                    <div class="sandhi-ex-main">
+                      <div class="sandhi-ex-flow">
+                        <span class="sandhi-base-group">${sylHtml}</span>
+                        <span class="sandhi-arrow" aria-hidden="true">→</span>
+                        <span class="sandhi-spoken-group">
+                          <span class="sandhi-spoken-text">${esc(ex.spokenPinyin)}</span>
+                        </span>
+                      </div>
+                      <div class="sandhi-ex-sub">
+                        <span>${esc(ex.meaning)}</span>
+                        <span class="sandhi-beat-status" data-sandhi-status="1">${
+                          isTwoBeat ? '2 nhịp đối chiếu · 0.85x' : 'Đọc chậm rõ · 0.85x'
+                        }</span>
+                      </div>
+                    </div>
+                    <span class="sandhi-speaker-wrap" aria-hidden="true">${ico('volume', 17)}</span>
                   </button>
-                `
-                )
+                `;
+                })
                 .join('')}
             </div>
           </article>
@@ -889,7 +988,7 @@
               <div class="question-head">
                 <span class="pill-badge">Câu ${idx + 1}/${drills.length} · ${esc(d.category)}</span>
                 <button type="button" class="btn btn-outline btn-xs" data-py-audio="${esc(d.audioFile || '')}" data-py-speak="${esc(d.audioHanzi || '')}">
-                  🔊 Nghe phát âm
+                  ${ico('volume', 14)} Nghe phát âm
                 </button>
               </div>
               <p class="question-prompt">${esc(d.prompt)}</p>
@@ -908,7 +1007,7 @@
               ${
                 hasPicked
                   ? `<p class="${isRight ? 'gm-right' : 'gm-wrong'}" style="margin-top:0.55rem;">${
-                      isRight ? '✅ Chính xác!' : '❌ Chưa đúng.'
+                      isRight ? `${ico('check-circle', 14)} Chính xác!` : `${ico('x-circle', 14)} Chưa đúng.`
                     } ${esc(d.explanation)}</p>`
                   : ''
               }
@@ -918,13 +1017,16 @@
         .join('');
 
       bodyHtml = `
+        <div class="hsk30-note">
+          ${ico('headphones', 15)} <strong>Cơ chế nghe đối chiếu 2 nhịp (0.85x):</strong> Bấm nút loa ở từng ví dụ để nghe <strong>Nhịp 1</strong> đọc tách rời thanh điệu gốc (nghỉ 400ms giữa các âm tiết), sau đó nghe <strong>Nhịp 2</strong> đọc liền cụm từ đã biến điệu.
+        </div>
         <div class="sandhi-grid">${rulesHtml}</div>
         <div class="card" style="padding:1rem; margin-bottom:0.85rem; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.6rem;">
           <div>
-            <strong>🎧 Bài luyện nghe phân biệt âm &amp; thanh điệu (${answeredCount}/${drills.length} câu đã làm · Đúng ${correctCount})</strong>
+            <strong>${ico('headphones', 15)} Bài luyện nghe phân biệt âm &amp; thanh điệu (${answeredCount}/${drills.length} câu đã làm · Đúng ${correctCount})</strong>
             <p class="muted-meta" style="margin:0.2rem 0 0;">Đạt từ 8/${drills.length} câu trở lên sẽ hoàn thành chứng nhận nền tảng Cấp 0 trên Lộ trình.</p>
           </div>
-          <button type="button" id="btn-py-reset-drill" class="btn btn-outline btn-sm">🔁 Làm lại ${drills.length} câu</button>
+          <button type="button" id="btn-py-reset-drill" class="btn btn-outline btn-sm">${ico('refresh', 14)} Làm lại ${drills.length} câu</button>
         </div>
         ${drillsHtml}
       `;
@@ -937,7 +1039,7 @@
             <div style="display:flex; flex-wrap:wrap; gap:0.45rem; align-items:center; margin-bottom:0.35rem;">
               <span class="pill-badge">Cấp 0 · Nền tảng cho người mới</span>
               <span class="pill-badge ${pinyinDone ? 'srs-mastered' : ''}">${
-                pinyinDone ? '✅ Đã hoàn thành Pinyin Cấp 0' : '🎯 Bấm vào từng thẻ để nghe'
+                pinyinDone ? `${ico('check-circle', 14)} Đã hoàn thành Pinyin Cấp 0` : `${ico('target', 14)} Bấm vào từng thẻ để nghe`
               }</span>
             </div>
             <h2 class="section-heading" style="margin:0;">Pinyin, 4 Thanh điệu &amp; Bảng 400 Âm tiết (HSK 3.0)</h2>
@@ -947,15 +1049,15 @@
             <span class="muted-meta">Tốc độ:</span>
             <button type="button" class="btn ${pinyinSpeed === 1.0 ? 'btn-primary' : 'btn-outline'} btn-xs" data-py-speed="1">1.0x</button>
             <button type="button" class="btn ${pinyinSpeed === 0.75 ? 'btn-primary' : 'btn-outline'} btn-xs" data-py-speed="0.75">0.75x</button>
-            <button type="button" class="btn btn-outline btn-xs" id="btn-py-download-offline">📥 Tải âm thanh Offline (~8 MB)</button>
-            <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="pinyin:${esc(pinyinSection)}:0">🚩 Báo lỗi</button>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-py-download-offline">${ico('download', 14)} Tải âm thanh Offline (~8 MB)</button>
+            <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="pinyin:${esc(pinyinSection)}:0">${ico('flag', 13)} Báo lỗi</button>
           </div>
         </div>
         <div class="pinyin-subtabs" role="tablist" aria-label="Phần học Pinyin">
           ${tabs
             .map(
               (tb) =>
-                `<button type="button" class="btn ${pinyinSection === tb.id ? 'btn-primary' : 'btn-outline'} btn-sm" data-py-sec="${esc(tb.id)}">${esc(tb.label)}</button>`
+                `<button type="button" class="btn ${pinyinSection === tb.id ? 'btn-primary' : 'btn-outline'} btn-sm" data-py-sec="${esc(tb.id)}">${ico(tb.icon, 14)} ${esc(tb.label)}</button>`
             )
             .join('')}
         </div>
@@ -967,20 +1069,93 @@
   // --------------------------------------------------------------------------
   // 4. Listening Lab (P2.1)
   // --------------------------------------------------------------------------
+  function extractWordTokens(text, explicitSegments = null, vocabList = []) {
+    if (Array.isArray(explicitSegments) && explicitSegments.length) {
+      const merged = [];
+      for (const rawSeg of explicitSegments) {
+        const s = String(rawSeg || '').trim();
+        if (!s) continue;
+        if (/^[。！？，、,.!?；;：:“”"'（）()]+$/.test(s)) {
+          if (merged.length) merged[merged.length - 1] += s;
+          continue;
+        }
+        merged.push(s);
+      }
+      if (merged.length) return merged;
+    }
+    const clean = String(text || '').trim();
+    if (!clean) return [];
+    const lex = (vocabList || [])
+      .map((v) => String(v?.hanzi || '').trim())
+      .filter((w) => w.length >= 2)
+      .sort((a, b) => b.length - a.length);
+    const out = [];
+    let i = 0;
+    while (i < clean.length) {
+      const ch = clean[i];
+      if (/\s/.test(ch)) {
+        i += 1;
+        continue;
+      }
+      if (/[。！？，、,.!?；;：:]/.test(ch)) {
+        if (out.length) out[out.length - 1] += ch;
+        i += 1;
+        continue;
+      }
+      let matched = '';
+      for (const w of lex) {
+        if (clean.startsWith(w, i)) {
+          matched = w;
+          break;
+        }
+      }
+      if (matched) {
+        out.push(matched);
+        i += matched.length;
+      } else {
+        out.push(ch);
+        i += 1;
+      }
+    }
+    return out;
+  }
+
   function getListeningItems() {
     if (!bridge) return [];
     const state = bridge.getState();
     const data = bridge.getLevelData(state.activeLevel);
     const items = [];
+    const seen = new Set();
+
+    // R3.2: Dedicated listening corpus with verified segments first
+    (data.listening || []).forEach((ls) => {
+      if (!ls || !ls.hanzi || seen.has(ls.id)) return;
+      seen.add(ls.id);
+      items.push({
+        id: ls.id,
+        hanzi: ls.audioText || ls.hanzi,
+        pinyin: ls.pinyin || '',
+        meaning: ls.meaning || (ls.options && ls.options[ls.answerIndex]) || '',
+        segments: Array.isArray(ls.segments) ? ls.segments : null,
+        prompt: ls.prompt || 'Nghe câu tiếng Trung và chọn đáp án chính xác:',
+        options: Array.isArray(ls.options) ? ls.options : [],
+        answerIndex: Number(ls.answerIndex) || 0,
+        explanation: ls.explanation || '',
+        source: ls.source || 'HSK 3.0 (GF0025-2021)',
+      });
+    });
 
     (data.mockQuestions || [])
       .filter((q) => q.skill === 'listening' && q.audioText && Array.isArray(q.options))
       .forEach((q) => {
+        if (seen.has(q.id)) return;
+        seen.add(q.id);
         items.push({
           id: q.id,
           hanzi: q.audioText,
           pinyin: q.audioPinyin || '',
           meaning: q.options[q.answerIndex] || q.explanation || '',
+          segments: Array.isArray(q.segments) ? q.segments : null,
           prompt: q.prompt,
           options: q.options,
           answerIndex: Number(q.answerIndex) || 0,
@@ -988,71 +1163,74 @@
         });
       });
 
-    (data.vocab || []).slice(0, 20).forEach((v, idx, arr) => {
-      const distractors = arr
-        .filter((x) => x.id !== v.id && x.meaning !== v.meaning)
-        .slice(0, 3)
-        .map((x) => x.meaning);
-      const ansIdx = idx % 4;
-      const opts = [...distractors];
-      while (opts.length < 3) opts.push('Nghĩa khác');
-      opts.splice(ansIdx, 0, v.meaning);
-      items.push({
-        id: `ls-${v.id}`,
-        hanzi: v.example || v.hanzi,
-        pinyin: v.examplePinyin || v.pinyin,
-        meaning: v.meaning,
-        prompt: 'Nghe đoạn tiếng Trung và chọn nghĩa chính xác của từ trọng tâm:',
-        options: opts.slice(0, 4),
-        answerIndex: ansIdx,
-        explanation: `${v.hanzi} (${v.pinyin}): ${v.meaning}`,
+    if (!items.length) {
+      (data.vocab || []).slice(0, 15).forEach((v, idx, arr) => {
+        const distractors = arr
+          .filter((x) => x.id !== v.id && x.meaning !== v.meaning)
+          .slice(0, 3)
+          .map((x) => x.meaning);
+        const ansIdx = idx % 4;
+        const opts = [...distractors];
+        while (opts.length < 3) opts.push('Nghĩa khác');
+        opts.splice(ansIdx, 0, v.meaning);
+        const ex0 = Array.isArray(v.examples) && v.examples[0] ? v.examples[0] : null;
+        items.push({
+          id: `ls-${v.id}`,
+          hanzi: ex0?.hanzi || v.example || v.hanzi,
+          pinyin: ex0?.pinyin || v.examplePinyin || v.pinyin,
+          meaning: v.meaning,
+          segments: ex0?.segments || null,
+          prompt: 'Nghe đoạn tiếng Trung và chọn nghĩa chính xác của từ trọng tâm:',
+          options: opts.slice(0, 4),
+          answerIndex: ansIdx,
+          explanation: `${v.hanzi} (${v.pinyin}): ${v.meaning}`,
+        });
       });
-    });
+    }
 
     return items;
   }
 
   function buildListeningCloze(item, items) {
-    const clean = String(item.hanzi || '').replace(/[。！？.!?]+$/g, '').trim();
-    const chars = Array.from(clean);
-    const segLen = chars.length >= 4 ? 2 : 1;
-    const start = Math.max(0, Math.floor((chars.length - segLen) / 2));
-    const missing = chars.slice(start, start + segLen).join('') || clean;
-    const masked = chars.slice(0, start).join('') + '（  ）' + chars.slice(start + segLen).join('');
+    const vocabList = bridge ? bridge.getLevelData(bridge.getState().activeLevel).vocab || [] : [];
+    const tokens = extractWordTokens(item.hanzi, item.segments, vocabList).map((t) =>
+      t.replace(/[。！？，、,.!?；;：:\s]+$/g, '')
+    ).filter(Boolean);
+    const wordCandidates = tokens
+      .map((t, idx) => ({ t, idx }))
+      .filter((x) => /[\u4e00-\u9fff]/.test(x.t));
+    const pickEntry =
+      wordCandidates.find((x) => x.t.length >= 2) ||
+      wordCandidates[Math.floor(wordCandidates.length / 2)] ||
+      { t: String(item.hanzi || ''), idx: 0 };
+
+    const missing = pickEntry.t;
+    const maskedTokens = tokens.map((t, idx) => (idx === pickEntry.idx ? '（  ）' : t));
+    const masked = maskedTokens.join('');
 
     const distractors = [];
     for (let i = 0; i < items.length && distractors.length < 3; i += 1) {
-      const alt = Array.from(String(items[i].hanzi || '').replace(/[。！？，、\s]/g, ''));
-      if (alt.length >= segLen) {
-        const cand = alt.slice(0, segLen).join('');
-        if (cand && cand !== missing && !distractors.includes(cand)) distractors.push(cand);
-      }
+      const altTokens = extractWordTokens(items[i].hanzi, items[i].segments, vocabList)
+        .map((t) => t.replace(/[。！？，、,.!?；;：:\s]+$/g, ''))
+        .filter((t) => /[\u4e00-\u9fff]/.test(t) && t !== missing && !distractors.includes(t));
+      const sameLen = altTokens.find((t) => Math.abs(t.length - missing.length) <= 1) || altTokens[0];
+      if (sameLen) distractors.push(sameLen);
     }
     while (distractors.length < 3) {
-      distractors.push(['的是', '了在', '好吗'][distractors.length] || '吗');
+      const fallback = ['明天', '朋友', '学习', '喜欢', '已经', '现在'][distractors.length];
+      if (fallback !== missing && !distractors.includes(fallback)) distractors.push(fallback);
     }
-    const answerIndex = chars.length % 4;
+    const answerIndex = tokens.length % 4;
     const options = [...distractors];
     options.splice(answerIndex, 0, missing);
     return { masked, missing, options: options.slice(0, 4), answerIndex };
   }
 
   function buildListeningReorder(item) {
-    const clean = String(item.hanzi || '').replace(/[。！？.!?]+$/g, '').trim();
-    const rawParts = clean.split(/[，、,\s]+/).filter(Boolean);
-    let tokens = [];
-    if (rawParts.length >= 3) {
-      tokens = rawParts;
-    } else {
-      const chars = Array.from(clean.replace(/\s+/g, ''));
-      if (chars.length <= 5) {
-        tokens = chars;
-      } else {
-        for (let i = 0; i < chars.length; i += 2) {
-          tokens.push(chars.slice(i, i + 2).join(''));
-        }
-      }
-    }
+    const vocabList = bridge ? bridge.getLevelData(bridge.getState().activeLevel).vocab || [] : [];
+    const tokens = extractWordTokens(item.hanzi, item.segments, vocabList)
+      .map((t) => t.replace(/[。！？.!?]+$/g, '').trim())
+      .filter(Boolean);
     const targetAnswer = tokens.join('');
     const shuffled = tokens.map((t, idx) => ({ t, idx }));
     if (shuffled.length > 1) {
@@ -1140,7 +1318,7 @@
             Tốc độ: ${listeningSpeed}x
           </button>
           <button type="button" id="btn-ls-transcript" class="btn btn-outline btn-sm">
-            ${listeningShowTranscript ? '🙈 Ẩn script' : '👁️ Hiện script'}
+            ${listeningShowTranscript ? 'Ẩn script' : 'Hiện script'}
           </button>
         </div>
         <div class="toolbar-group">
@@ -1153,9 +1331,9 @@
       <div class="listening-stage card">
         <div class="listening-play-box">
           <button type="button" id="btn-ls-play" class="btn btn-primary">
-            🔊 Nghe phát âm (${listeningSpeed}x)
+            ${ico('volume', 14)} Nghe phát âm (${listeningSpeed}x)
           </button>
-          <button type="button" id="btn-ls-stop" class="btn btn-outline btn-sm">⏹ Dừng</button>
+          <button type="button" id="btn-ls-stop" class="btn btn-outline btn-sm">${ico('square', 14)} Dừng</button>
           <div id="ls-waveform" class="audio-waveform ${listeningIsPlaying ? 'is-playing' : ''}" aria-hidden="true">
             <span></span><span></span><span></span><span></span><span></span>
           </div>
@@ -1198,20 +1376,21 @@
           });
         });
       (data.grammar || []).forEach((g) => {
-        const ex = g.example || g.examples?.[0]?.hanzi || '';
+        const exObj = Array.isArray(g.examples) && g.examples[0] ? g.examples[0] : null;
+        const ex = g.example || exObj?.hanzi || '';
         const clean = String(ex).replace(/[。！？.!?]+$/g, '').trim();
-        const chars = Array.from(clean);
-        if (chars.length >= 4) {
-          const words = [];
-          for (let i = 0; i < chars.length; i += 2) words.push(chars.slice(i, i + 2).join(''));
+        const words = extractWordTokens(clean, exObj?.segments, data.vocab || [])
+          .map((t) => t.replace(/[。！？.!?]+$/g, '').trim())
+          .filter(Boolean);
+        if (words.length >= 3) {
           tasks.push({
             id: `wl-ro-${g.id}`,
             mode: 'reorder',
-            prompt: `Sắp xếp các cụm từ theo mẫu ngữ pháp "${g.title}":`,
+            prompt: `Sắp xếp các từ theo mẫu ngữ pháp "${g.title || g.pattern || ''}":`,
             words: [...words].reverse(),
-            correctAnswer: clean,
+            correctAnswer: words.join(''),
             sampleAnswer: ex,
-            explanation: g.explanation || '',
+            explanation: g.explanation || g.meaning || '',
             keywords: [],
           });
         }
@@ -1310,7 +1489,7 @@
           <div class="toolbar-group">
             <button type="button" id="btn-wl-check-reorder" class="btn btn-primary btn-sm">✓ Kiểm tra trật tự câu</button>
             <button type="button" id="btn-wl-reset-reorder" class="btn btn-outline btn-sm">↺ Xếp lại</button>
-            <button type="button" id="btn-wl-toggle-sample" class="btn btn-outline btn-sm">👁️ Xem đáp án</button>
+            <button type="button" id="btn-wl-toggle-sample" class="btn btn-outline btn-sm">${ico('eye', 14)} Xem đáp án</button>
           </div>
         </div>`;
     } else if (writingLabMode === 'fill_blank') {
@@ -1322,7 +1501,7 @@
         </div>
         <div class="wl-meta-bar">
           <span></span>
-          <button type="button" id="btn-wl-toggle-sample" class="btn btn-outline btn-sm">👁️ Xem giải thích</button>
+          <button type="button" id="btn-wl-toggle-sample" class="btn btn-outline btn-sm">${ico('eye', 14)} Xem giải thích</button>
         </div>`;
     } else {
       bodyHtml = `
@@ -1343,8 +1522,8 @@
           <span id="wl-char-count" class="muted-meta">0 ký tự</span>
           <div class="toolbar-group">
             <button type="button" id="btn-wl-check" class="btn btn-primary btn-sm">✓ Kiểm tra từ khóa</button>
-            <button type="button" id="btn-wl-ai-grade" class="btn btn-jade btn-sm">✨ AI chấm &amp; sửa bài</button>
-            <button type="button" id="btn-wl-toggle-sample" class="btn btn-outline btn-sm">👁️ Xem câu mẫu</button>
+            <button type="button" id="btn-wl-ai-grade" class="btn btn-jade btn-sm">${ico('sparkles', 14)} AI chấm &amp; sửa bài</button>
+            <button type="button" id="btn-wl-toggle-sample" class="btn btn-outline btn-sm">${ico('eye', 14)} Xem câu mẫu</button>
           </div>
         </div>`;
     }
@@ -1362,7 +1541,7 @@
         <div class="toolbar-group">
           <button type="button" id="btn-wl-prev" class="btn btn-outline btn-sm">← Bài trước</button>
           <button type="button" id="btn-wl-next" class="btn btn-outline btn-sm">Bài tiếp →</button>
-          <button type="button" id="btn-wl-goto-stroke" class="btn btn-jade-soft btn-sm">🖌️ Luyện viết nét</button>
+          <button type="button" id="btn-wl-goto-stroke" class="btn btn-jade-soft btn-sm">${ico('pen-tool', 14)} Luyện viết nét</button>
         </div>
       </div>
 
@@ -1371,7 +1550,7 @@
         ${bodyHtml}
         <div id="wl-sample-box" class="review-explanation hidden">
           <strong>Đáp án / Câu mẫu tham khảo:</strong> <span class="hanzi" lang="zh-CN">${esc(task.sampleAnswer)}</span>
-          ${task.sampleAnswer ? `<button type="button" class="btn-icon" data-wl-speak="${esc(task.sampleAnswer)}">🔊</button>` : ''}
+          ${task.sampleAnswer ? `<button type="button" class="btn-icon" data-wl-speak="${esc(task.sampleAnswer)}"></button>` : ''}
           ${task.explanation ? `<div class="muted-meta">${esc(task.explanation)}</div>` : ''}
         </div>
         <div id="wl-feedback-box" class="ai-tutor-slot hidden"></div>
@@ -1391,19 +1570,22 @@
     const maxAct = Math.max(1, ...analytics.daysSeries.map((d) => d.activity || d.cards || 0));
 
     const skillBars = [
-      { key: 'listening', label: '🎧 Nghe hiểu', val: analytics.skills.listening, cls: 'progress-jade' },
-      { key: 'speaking', label: '🗣️ Nói & Phản xạ', val: analytics.skills.speaking, cls: 'progress-red' },
-      { key: 'reading', label: '📖 Đọc hiểu', val: analytics.skills.reading, cls: 'progress-jade' },
-      { key: 'writing', label: '✍️ Viết & Hán tự', val: analytics.skills.writing, cls: 'progress-red' },
+      { key: 'listening', label: 'Nghe hiểu', val: analytics.skills.listening, cls: 'progress-jade' },
+      { key: 'speaking', label: 'Nói & Phản xạ', val: analytics.skills.speaking, cls: 'progress-red' },
+      { key: 'reading', label: 'Đọc hiểu', val: analytics.skills.reading, cls: 'progress-jade' },
+      { key: 'writing', label: 'Viết & Hán tự', val: analytics.skills.writing, cls: 'progress-red' },
     ];
 
     const chartBars = analytics.daysSeries
       .map((d) => {
         const val = d.activity || d.cards || 0;
         const h = Math.max(8, Math.round((val / maxAct) * 100));
+        const ratio = Math.max(0.08, Math.min(1, h / 100)).toFixed(3);
         return `
           <div class="bar-col" title="${d.dateKey}: ${d.cards} thẻ, ${Math.round(d.minutes)} phút">
-            <div class="bar-col-fill" style="height: ${h}%"></div>
+            <div class="bar-col-track">
+              <div class="bar-col-fill" style="--bar-scale: ${ratio}; transform: scaleY(${ratio});"></div>
+            </div>
             <span class="bar-col-val">${val}</span>
             <span class="bar-col-lbl">${d.dateKey.slice(5)}</span>
           </div>`;
@@ -1429,7 +1611,7 @@
             <span>${lp.pct}%</span>
           </div>
           <div class="progress-track">
-            <div class="progress-fill progress-jade" style="width: ${lp.pct}%"></div>
+            <div class="progress-fill progress-jade" style="--prog-scale: ${(Math.max(0, Math.min(100, lp.pct)) / 100).toFixed(3)}; transform: scaleX(${(Math.max(0, Math.min(100, lp.pct)) / 100).toFixed(3)});"></div>
           </div>
           <div class="muted-meta">Trong kho: ${lp.vMastered}/${lp.vTotal} từ · ${lp.gMastered}/${lp.gTotal} ngữ pháp</div>
           ${stdLine}
@@ -1496,7 +1678,7 @@
                     <strong>${s.val}%</strong>
                   </div>
                   <div class="progress-track">
-                    <div class="progress-fill ${s.cls}" style="width: ${s.val}%"></div>
+                    <div class="progress-fill ${s.cls}" style="--prog-scale: ${(Math.max(0, Math.min(100, s.val)) / 100).toFixed(3)}; transform: scaleX(${(Math.max(0, Math.min(100, s.val)) / 100).toFixed(3)});"></div>
                   </div>
                 </div>`
               )
@@ -1507,7 +1689,7 @@
         <div class="card">
           <div class="unit-sec-head">
             <h3 class="section-heading">Nhịp học 7 ngày gần nhất (${analytics.activeDays7d}/${analytics.weeklyGoalDays} ngày)</h3>
-            <span id="analytics-d1-badge" class="pill-badge">${d1Info ? `☁️ D1: ${d1Info.totalReviews7d || 0} lượt ôn 7d` : 'Cục bộ'}</span>
+            <span id="analytics-d1-badge" class="pill-badge">${d1Info ? `D1: ${d1Info.totalReviews7d || 0} lượt ôn 7d` : 'Cục bộ'}</span>
           </div>
           <div class="analytics-bar-chart">${chartBars}</div>
         </div>
@@ -1525,7 +1707,7 @@
             <div class="admin-user-stats">${mistakeChips}</div>
           </div>
           <button type="button" id="btn-ai-study-coach" class="btn btn-jade btn-sm">
-            🤖 AI đề xuất kế hoạch 7 ngày
+            ${ico('bot', 14)} AI đề xuất kế hoạch 7 ngày
           </button>
         </div>
         ${(() => {
@@ -1533,7 +1715,7 @@
             ? root.HSKCore.computeWeaknessSummary(state)
             : { totalMistakes: 0, ranked: [] };
           if (!wSummary.ranked.length) {
-            return '<p class="muted-meta" style="margin-top:0.65rem;">🎯 Theo dõi điểm yếu (Weakness Tracker): chưa có lỗi sai tồn đọng ở cấp độ hiện tại.</p>';
+            return '<p class="muted-meta" style="margin-top:0.65rem;">Theo dõi điểm yếu (Weakness Tracker): chưa có lỗi sai tồn đọng ở cấp độ hiện tại.</p>';
           }
           return `
             <div class="weakness-list">
@@ -1606,10 +1788,10 @@
 
     const catTabs = [
       { id: 'all', label: `Tất cả (${merged.length})` },
-      { id: 'language', label: '🗣️ Ngôn ngữ & Thành ngữ' },
-      { id: 'hsk', label: '📘 Kiến thức HSK 3.0' },
-      { id: 'culture', label: '🏮 Văn hóa Trung Hoa' },
-      { id: 'resources', label: '🔗 Tài nguyên mở' },
+      { id: 'language', label: 'Ngôn ngữ & Thành ngữ' },
+      { id: 'hsk', label: 'Kiến thức HSK 3.0' },
+      { id: 'culture', label: 'Văn hóa Trung Hoa' },
+      { id: 'resources', label: 'Tài nguyên mở' },
     ];
     const catNameMap = {
       language: 'Ngôn ngữ',
@@ -1632,7 +1814,7 @@
                   ${ex.pinyin ? `<div class="muted-meta pinyin-toggleable">${esc(ex.pinyin)}</div>` : ''}
                   ${ex.meaning ? `<div class="muted-meta">${esc(ex.meaning)}</div>` : ''}
                 </div>
-                <button type="button" class="btn btn-outline btn-xs" data-kl-speak="${esc(ex.hanzi)}">🔊</button>
+                <button type="button" class="btn btn-outline btn-xs" data-kl-speak="${esc(ex.hanzi)}">${ico('volume', 14)} </button>
               </div>
             `
               )
@@ -1644,7 +1826,7 @@
                     .map(
                       (rv) => `
                     <button type="button" class="btn btn-outline btn-xs" data-kl-save-vocab="${esc(rv.hanzi)}|${esc(rv.pinyin || '')}|${esc(rv.meaning || '')}|${Number(item.level) || 1}" title="Lưu vào Bộ từ cá nhân">
-                      ➕ ${esc(rv.hanzi)} (${esc(rv.meaning || '')})
+                      ${esc(rv.hanzi)} (${esc(rv.meaning || '')})
                     </button>
                   `
                     )
@@ -1666,13 +1848,13 @@
                   </div>
                   <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
                     <button type="button" class="btn ${isBookmarked ? 'btn-primary' : 'btn-outline'} btn-xs" data-kl-bookmark="${esc(item.id)}">
-                      ${isBookmarked ? '⭐ Đã lưu' : '☆ Lưu'}
+                      ${isBookmarked ? 'Đã lưu' : '☆ Lưu'}
                     </button>
                     <button type="button" class="btn ${isRead ? 'btn-jade' : 'btn-outline'} btn-xs" data-kl-read="${esc(item.id)}">
-                      ${isRead ? '✅ Đã đọc' : '○ Đánh dấu đọc'}
+                      ${isRead ? 'Đã đọc' : '○ Đánh dấu đọc'}
                     </button>
                     <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="knowledge:${esc(item.id)}:${Number(item.level) || 1}" title="Báo lỗi mục kiến thức">
-                      🚩 Báo lỗi
+                      ${ico('flag', 14)} Báo lỗi
                     </button>
                   </div>
                 </div>
@@ -1682,7 +1864,7 @@
                     ? `<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
                         <strong class="hanzi-sm" lang="zh-CN">${esc(item.hanzi)}</strong>
                         ${item.pinyin ? `<span class="muted-meta pinyin-toggleable">${esc(item.pinyin)}</span>` : ''}
-                        <button type="button" class="btn btn-outline btn-xs" data-kl-speak="${esc(item.hanzi)}">🔊 Nghe</button>
+                        <button type="button" class="btn btn-outline btn-xs" data-kl-speak="${esc(item.hanzi)}">${ico('volume', 14)} Nghe</button>
                       </div>`
                     : ''
                 }
@@ -1691,7 +1873,7 @@
                 ${exHtml}
                 ${relHtml}
                 <div class="kl-source-foot muted-meta">
-                  📚 Nguồn: ${esc(item.source || 'Biên soạn HSK Hub')}${srcUrlHtml}
+                  Nguồn: ${esc(item.source || 'Biên soạn HSK Hub')}${srcUrlHtml}
                 </div>
               </article>
             `;
@@ -1703,7 +1885,7 @@
       <div class="card" style="padding:1rem 1.1rem; margin-bottom:1rem;">
         <div class="unit-sec-head">
           <div>
-            <h2 class="section-heading" style="margin:0;">📚 Thư viện Kiến thức Trung Hoa &amp; HSK 3.0</h2>
+            <h2 class="section-heading" style="margin:0;">${ico('book-open', 14)} Thư viện Kiến thức Trung Hoa &amp; HSK 3.0</h2>
             <p class="muted-meta" style="margin:0.25rem 0 0;">Thành ngữ, phân biệt từ đồng nghĩa, chiến lược HSK, văn hóa Trung Hoa và nguồn học mở tin cậy.</p>
           </div>
           <span class="pill-badge">${filtered.length}/${merged.length} mục</span>
@@ -1724,8 +1906,8 @@
           </select>
           <select id="kl-mode-select" class="form-select" aria-label="Lọc theo trạng thái">
             <option value="all" ${libraryFilterMode === 'all' ? 'selected' : ''}>Tất cả bài</option>
-            <option value="bookmarked" ${libraryFilterMode === 'bookmarked' ? 'selected' : ''}>⭐ Đã lưu yêu thích</option>
-            <option value="read" ${libraryFilterMode === 'read' ? 'selected' : ''}>✅ Đã đọc</option>
+            <option value="bookmarked" ${libraryFilterMode === 'bookmarked' ? 'selected' : ''}>Đã lưu yêu thích</option>
+            <option value="read" ${libraryFilterMode === 'read' ? 'selected' : ''}>Đã đọc</option>
           </select>
         </div>
       </div>
@@ -1782,7 +1964,7 @@
           </div>`
           )
           .join('')
-      : '<div class="empty-state">🎉 Không có thông báo nào chưa xử lý!</div>';
+      : '<div class="empty-state">Không có thông báo nào chưa xử lý!</div>';
 
     body.innerHTML = `
       <div class="notif-list">${listHtml}</div>
@@ -1841,8 +2023,8 @@
       const items = res?.ok ? res.data?.items || [] : [];
       body.innerHTML = `
         <div class="admin-console-toolbar">
-          <button type="button" class="btn btn-primary btn-sm" id="btn-admin-create-draft">➕ Tạo bản nháp kiểm duyệt (HSK ${bridge.getState().activeLevel})</button>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-admin-refresh-console">🔄 Làm mới</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-admin-create-draft">${ico('plus', 14)} Tạo bản nháp kiểm duyệt (HSK ${bridge.getState().activeLevel})</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-admin-refresh-console">${ico('refresh', 14)} Làm mới</button>
         </div>
         <div class="admin-users-list">
           ${
@@ -1858,7 +2040,7 @@
                     <div class="muted-meta">Loại: ${esc(it.content_type)} · Duyệt bởi: ${esc(it.reviewed_by || 'Chưa duyệt')}</div>
                     <div class="admin-user-actions">
                       <button type="button" class="btn btn-outline btn-xs" data-review-status="${esc(it.id)}:reviewed">✓ Đã rà soát</button>
-                      <button type="button" class="btn btn-jade btn-xs" data-review-status="${esc(it.id)}:published">🚀 Xuất bản</button>
+                      <button type="button" class="btn btn-jade btn-xs" data-review-status="${esc(it.id)}:published">${ico('compass', 14)} Xuất bản</button>
                       <button type="button" class="btn btn-outline btn-xs" data-review-status="${esc(it.id)}:rejected">✕ Từ chối</button>
                     </div>
                   </div>`
@@ -1890,7 +2072,7 @@
                 `<button type="button" class="btn ${filterStatus === st.id ? 'btn-primary' : 'btn-outline'} btn-xs" data-report-filter="${esc(st.id)}">${esc(st.label)}</button>`
             )
             .join('')}
-          <button type="button" class="btn btn-outline btn-xs" id="btn-admin-refresh-console">🔄 Làm mới</button>
+          <button type="button" class="btn btn-outline btn-xs" id="btn-admin-refresh-console">${ico('refresh', 14)} Làm mới</button>
         </div>
         <div class="admin-users-list">
           ${
@@ -1905,8 +2087,8 @@
                     </div>
                     <div class="muted-meta">${esc(r.note || 'Không có ghi chú')} · v${esc(r.contentVersion || '1.1.0')} · ${new Date(r.createdAt).toLocaleString('vi-VN')}</div>
                     <div class="admin-user-actions">
-                      <button type="button" class="btn btn-outline btn-xs" data-report-status="${esc(r.id)}:triaged">🔎 Đang kiểm tra</button>
-                      <button type="button" class="btn btn-jade btn-xs" data-report-status="${esc(r.id)}:fixed">✅ Đã sửa</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-report-status="${esc(r.id)}:triaged">Đang kiểm tra</button>
+                      <button type="button" class="btn btn-jade btn-xs" data-report-status="${esc(r.id)}:fixed">${ico('check-circle', 14)} Đã sửa</button>
                       <button type="button" class="btn btn-outline btn-xs" data-report-status="${esc(r.id)}:dismissed">✕ Bỏ qua</button>
                     </div>
                   </div>`
@@ -1929,7 +2111,7 @@
       const curLvl = bridge.getState().activeLevel || 1;
       body.innerHTML = `
         <div class="cms-form-card card">
-          <h4>➕ Thêm học liệu CMS chuẩn HSK 3.0 (GF0025-2021)</h4>
+          <h4>${ico('plus', 14)} Thêm học liệu CMS chuẩn HSK 3.0 (GF0025-2021)</h4>
           <div class="mock-config-grid">
             <div class="form-field"><label for="cms-level">Cấp độ HSK 3.0</label>
               <select id="cms-level" class="form-select">${[1, 2, 3, 4, 5, 6].map((l) => `<option value="${l}" ${l === curLvl ? 'selected' : ''}>HSK ${l}</option>`).join('')}</select>
@@ -1948,8 +2130,8 @@
             <div class="form-field"><label for="cms-meaning">Nghĩa / Giải thích</label><input id="cms-meaning" class="form-input" placeholder="Trí tuệ nhân tạo" maxlength="200" /></div>
           </div>
           <div class="toolbar-group">
-            <button type="button" id="btn-cms-create" class="btn btn-primary btn-sm">💾 Lưu &amp; Xuất bản CMS</button>
-            <button type="button" id="btn-cms-publish-version" class="btn btn-jade btn-sm">🏷️ Đóng gói phiên bản HSK ${curLvl}</button>
+            <button type="button" id="btn-cms-create" class="btn btn-primary btn-sm">${ico('save', 14)} Lưu &amp; Xuất bản CMS</button>
+            <button type="button" id="btn-cms-publish-version" class="btn btn-jade btn-sm">${ico('bookmark', 14)} Đóng gói phiên bản HSK ${curLvl}</button>
           </div>
         </div>
         ${versions.length ? `<div class="muted-meta" style="margin:0.5rem 0;">Phiên bản gần nhất: ${versions.slice(0, 3).map((v) => `${esc(v.version_tag)} (HSK ${v.level})`).join(' · ')}</div>` : ''}
@@ -1966,14 +2148,72 @@
                     </div>
                     <div class="muted-meta">${esc(it.source_label)} · Chủ đề: ${esc(it.topic || 'Tổng hợp')}</div>
                     <div class="admin-user-actions">
-                      <button type="button" class="btn btn-jade btn-xs" data-cms-status="${esc(it.id)}:published">🚀 Xuất bản</button>
-                      <button type="button" class="btn btn-outline btn-xs" data-cms-status="${esc(it.id)}:draft">📝 Nháp</button>
-                      <button type="button" class="btn btn-outline btn-xs" data-cms-delete="${esc(it.id)}">🗑️ Xóa</button>
+                      <button type="button" class="btn btn-jade btn-xs" data-cms-status="${esc(it.id)}:published">${ico('compass', 14)} Xuất bản</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-cms-status="${esc(it.id)}:draft">${ico('file-text', 14)} Nháp</button>
+                      <button type="button" class="btn btn-outline btn-xs" data-cms-delete="${esc(it.id)}">${ico('trash', 14)} Xóa</button>
                     </div>
                   </div>`
                   )
                   .join('')
               : '<div class="admin-user-empty">Chưa có mục CMS nào trên D1.</div>'
+          }
+        </div>
+      `;
+      return;
+    }
+
+    if (adminConsoleTab === 'knowledge_cms') {
+      const res = await apiFetch('/admin/knowledge', { admin: true });
+      const items = res?.ok ? res.data?.items || [] : [];
+      const curLvl = bridge.getState().activeLevel || 1;
+      const stepLabels = ['draft', 'validated', 'in_review', 'approved', 'published', 'archived'];
+      body.innerHTML = `
+        <div class="cms-form-card card">
+          <h4>${ico('book-open', 14)} Quản lý Thư viện Kiến thức D1 (6 bước kiểm duyệt)</h4>
+          <div class="mock-config-grid">
+            <div class="form-field"><label for="kl-cms-cat">Chuyên mục</label>
+              <select id="kl-cms-cat" class="form-select">
+                <option value="language">Ngôn ngữ &amp; Thành ngữ</option>
+                <option value="hsk">Kiến thức &amp; Chiến lược HSK 3.0</option>
+                <option value="culture">Văn hóa Trung Hoa</option>
+                <option value="resources">Tài nguyên mở</option>
+              </select>
+            </div>
+            <div class="form-field"><label for="kl-cms-level">Cấp độ</label>
+              <select id="kl-cms-level" class="form-select">${[0, 1, 2, 3, 4, 5, 6].map((l) => `<option value="${l}" ${l === curLvl ? 'selected' : ''}>${l === 0 ? 'Cấp 0 Pinyin' : `HSK ${l}`}</option>`).join('')}</select>
+            </div>
+            <div class="form-field"><label for="kl-cms-title">Tiêu đề bài viết</label><input id="kl-cms-title" class="form-input" placeholder="Ví dụ: Phân biệt 二 và 两 chuẩn HSK 3.0" maxlength="200" /></div>
+            <div class="form-field"><label for="kl-cms-source">Nguồn tham khảo</label><input id="kl-cms-source" class="form-input" value="HSK 3.0 (GF0025-2021) · Biên soạn HSK Hub" maxlength="120" /></div>
+            <div class="form-field"><label for="kl-cms-url">URL nguồn (https://)</label><input id="kl-cms-url" class="form-input" value="https://www.chinesetest.cn/" maxlength="250" /></div>
+            <div class="form-field"><label for="kl-cms-status">Trạng thái 6 bước</label>
+              <select id="kl-cms-status" class="form-select">${stepLabels.map((st) => `<option value="${st}" ${st === 'published' ? 'selected' : ''}>${st}</option>`).join('')}</select>
+            </div>
+          </div>
+          <div class="form-field"><label for="kl-cms-content">Nội dung chuyên khảo (&gt;= 40 ký tự)</label>
+            <textarea id="kl-cms-content" class="essay-textarea" rows="4" placeholder="Nhập nội dung phân tích chi tiết, ví dụ và mẹo ghi nhớ..."></textarea>
+          </div>
+          <button type="button" id="btn-kl-cms-create" class="btn btn-primary btn-sm">${ico('save', 14)} Lưu bài Thư viện lên D1</button>
+        </div>
+        <div class="admin-users-list">
+          ${
+            items.length
+              ? items
+                  .map(
+                    (it) => `
+                  <div class="admin-user-card">
+                    <div class="admin-user-top">
+                      <strong>[${esc(it.category)}] HSK ${Number(it.level) || 0} · ${esc(it.title)}</strong>
+                      <span class="pill-badge">${esc(it.status)}</span>
+                    </div>
+                    <div class="muted-meta">${esc(it.source_label)} · ${String(it.content || '').length} ký tự</div>
+                    <div class="admin-user-actions">
+                      ${stepLabels.map((st) => `<button type="button" class="btn ${it.status === st ? 'btn-primary' : 'btn-outline'} btn-xs" data-kl-cms-status="${esc(it.id)}:${st}">${st}</button>`).join('')}
+                      <button type="button" class="btn btn-outline btn-xs" data-kl-cms-delete="${esc(it.id)}">${ico('trash', 14)} Xóa</button>
+                    </div>
+                  </div>`
+                  )
+                  .join('')
+              : '<div class="admin-user-empty">Chưa có bài Thư viện bổ sung trên D1 (60 bài tĩnh đã sẵn sàng Offline).</div>'
           }
         </div>
       `;
@@ -2058,6 +2298,36 @@
         bridge.switchTab('flashcards');
         return;
       }
+      const compBtn = e.target.closest('[data-companion-pack]');
+      if (compBtn) {
+        const mins = Number(compBtn.dataset.companionPack) || 10;
+        const state = bridge.getState();
+        const data = bridge.getLevelData(state.activeLevel);
+        const now = Date.now();
+        const dueCount = (data.vocab || []).filter((v) => !state.srs?.[v.id] || (Number(state.srs[v.id].nextReview) || 0) <= now).length;
+        const slot = $('companion-pack-slot');
+        if (slot) {
+          slot.classList.remove('hidden');
+          slot.innerHTML = '<div class="skeleton-card"><div class="skeleton-line"></div><div class="skeleton-line short"></div></div>';
+        }
+        const plan = root.HSKAiService?.buildRuleBasedCompanionFallback
+          ? root.HSKAiService.buildRuleBasedCompanionFallback({ packMinutes: mins, dueCount })
+          : { packMinutes: mins, title: `Gói phục hồi ${mins} phút`, steps: ['Ôn 10 thẻ SRS đến hạn.'] };
+        if (!Array.isArray(state.recoveryPlans)) state.recoveryPlans = [];
+        state.recoveryPlans.unshift({ id: `rec-${now}`, packMinutes: mins, ...plan, createdAt: now });
+        state.recoveryPlans = state.recoveryPlans.slice(0, 10);
+        bridge.saveState();
+        bgPostUser('/user/recovery-plans', { packMinutes: mins, plan });
+        if (slot) {
+          slot.innerHTML = `
+            <div class="ai-tutor-box">
+              <strong>${ico('compass', 14)} ${esc(plan.title)}</strong>
+              <ul>${(plan.steps || []).map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
+            </div>`;
+        }
+        bridge.showToast(`Đã mở gói phục hồi ${mins} phút nhẹ nhàng!`, 'success');
+        return;
+      }
       if (e.target.closest('#btn-save-contract')) {
         const state = bridge.getState();
         const mins = Math.min(1200, Math.max(15, Number($('contract-weekly-mins')?.value) || 100));
@@ -2077,7 +2347,7 @@
         bridge.saveState();
         bgPutUser('/user/contract', state.contract);
         renderDashboardActionPanel();
-        bridge.showToast('📜 Đã lưu cam kết học tập tuần!', 'success');
+        bridge.showToast('Đã lưu cam kết học tập tuần!', 'success');
         return;
       }
       if (e.target.closest('#btn-add-journal')) {
@@ -2102,7 +2372,7 @@
         bridge.saveState();
         bgPostUser('/user/journals', entry);
         renderDashboardActionPanel();
-        bridge.showToast('📓 Đã lưu ghi chú nhật ký!', 'success');
+        bridge.showToast('Đã lưu ghi chú nhật ký!', 'success');
         return;
       }
       const delJournalBtn = e.target.closest('[data-del-journal]');
@@ -2178,9 +2448,12 @@
       }
       if (e.target.closest('#btn-apply-placement-level')) {
         const state = bridge.getState();
-        const targetLvl = placementResult?.recommendedLevel || state.activeLevel;
+        const targetLvl = Number(placementResult?.recommendedLevel ?? state.activeLevel);
         closePlacementModal();
-        if (bridge.setLevel) {
+        if (targetLvl === 0) {
+          bridge.switchTab('pinyin');
+          bridge.showToast('Đã chuyển sang Cấp 0 (Pinyin & Thanh điệu) theo kết quả kiểm tra!', 'success');
+        } else if (bridge.setLevel) {
           Promise.resolve(bridge.setLevel(targetLvl)).then(() => {
             bridge.switchTab('learn');
             bridge.showToast(`Đã chuyển sang lộ trình HSK ${targetLvl}!`, 'success');
@@ -2229,6 +2502,64 @@
         bridge.downloadPinyinOfflinePack?.();
         return;
       }
+      const sandhiBtn = e.target.closest('[data-sandhi-rule]');
+      if (sandhiBtn) {
+        const rIdx = Number(sandhiBtn.dataset.sandhiRule);
+        const eIdx = Number(sandhiBtn.dataset.sandhiEx);
+        const pyData = root.HSK_PINYIN_DATA;
+        const rule = pyData?.sandhiRules?.[rIdx];
+        const ex = rule?.examples?.[eIdx];
+        if (!ex) return;
+
+        const clearAllSandhiHighlights = () => {
+          $('pinyin-lab-root')
+            ?.querySelectorAll('.sandhi-ex-btn')
+            .forEach((btn) => {
+              btn.classList.remove('is-playing-sandhi', 'is-beat-1', 'is-beat-2');
+              btn.querySelectorAll('.sandhi-syl').forEach((s) => s.classList.remove('is-speaking-syl'));
+              btn.querySelectorAll('.sandhi-spoken-group').forEach((g) => g.classList.remove('is-speaking-spoken'));
+              const st = btn.querySelector('[data-sandhi-status]');
+              if (st && st.dataset.defaultLabel) st.textContent = st.dataset.defaultLabel;
+            });
+        };
+
+        clearAllSandhiHighlights();
+        const statusEl = sandhiBtn.querySelector('[data-sandhi-status]');
+        if (statusEl && !statusEl.dataset.defaultLabel) {
+          statusEl.dataset.defaultLabel = statusEl.textContent;
+        }
+
+        const playFn = bridge.speakSandhiContrast;
+        if (typeof playFn === 'function') {
+          playFn(ex, {
+            rate: 0.85,
+            pauseMs: 400,
+            onStart: () => {
+              sandhiBtn.classList.add('is-playing-sandhi');
+            },
+            onStep: (step) => {
+              sandhiBtn.classList.remove('is-beat-1', 'is-beat-2');
+              sandhiBtn.querySelectorAll('.sandhi-syl').forEach((s) => s.classList.remove('is-speaking-syl'));
+              sandhiBtn.querySelectorAll('.sandhi-spoken-group').forEach((g) => g.classList.remove('is-speaking-spoken'));
+              if (step.beat === 1) {
+                sandhiBtn.classList.add('is-beat-1');
+                const sylEl = sandhiBtn.querySelector(`.sandhi-syl[data-syl-idx="${step.syllableIndex}"]`);
+                if (sylEl) sylEl.classList.add('is-speaking-syl');
+              } else {
+                sandhiBtn.classList.add('is-beat-2');
+                const spEl = sandhiBtn.querySelector('.sandhi-spoken-group');
+                if (spEl) spEl.classList.add('is-speaking-spoken');
+              }
+              if (statusEl && step.label) statusEl.textContent = step.label;
+            },
+            onEnd: clearAllSandhiHighlights,
+            onError: clearAllSandhiHighlights,
+          });
+        } else {
+          bridge.speakChinese(ex.hanzi, 0.85);
+        }
+        return;
+      }
       const audioBtn = e.target.closest('[data-py-audio]');
       if (audioBtn) {
         $('pinyin-lab-root')?.querySelectorAll('.is-playing-tone').forEach((el) => el.classList.remove('is-playing-tone'));
@@ -2238,6 +2569,7 @@
           bridge.playStaticAudio(url, {
             rate: pinyinSpeed,
             fallbackText: fallback,
+            gainBoost: 1.85,
             onStart: () => audioBtn.classList.add('is-playing-tone'),
             onEnd: () => audioBtn.classList.remove('is-playing-tone'),
             onError: () => audioBtn.classList.remove('is-playing-tone'),
@@ -2263,6 +2595,8 @@
         const oIdx = Number(drillBtn.dataset.pyOpt);
         pinyinDrillAnswers[dId] = oIdx;
         const drills = root.HSK_PINYIN_DATA?.drills || [];
+        const currentDrill = drills.find((d) => d.id === dId);
+        const isCorrectPick = currentDrill ? oIdx === currentDrill.answerIndex : false;
         const answeredCount = drills.filter((d) => typeof pinyinDrillAnswers[d.id] === 'number').length;
         const correctCount = drills.filter((d) => pinyinDrillAnswers[d.id] === d.answerIndex).length;
         if (answeredCount === drills.length && drills.length > 0 && correctCount >= 8) {
@@ -2274,10 +2608,14 @@
           };
           bridge.recordStudyMetric({ quizzes: 1, minutes: 5 });
           bridge.saveState();
-          bridge.showToast(`🎉 Hoàn thành Pinyin Cấp 0 (${correctCount}/${drills.length})!`, 'success');
+          bridge.showToast(`Hoàn thành Pinyin Cấp 0 (${correctCount}/${drills.length})!`, 'success');
           renderLearningPathPanel();
         }
         renderPinyinPanel();
+        const updatedBtn = $('pinyin-lab-root')?.querySelector(
+          `[data-py-drill="${dId}"][data-py-opt="${oIdx}"]`
+        );
+        if (updatedBtn) gameFx(updatedBtn, isCorrectPick, '+10 XP');
       }
     });
 
@@ -2288,21 +2626,76 @@
         bridge.speakChinese(speakBtn.dataset.unitSpeak, 1.0);
         return;
       }
+      if (e.target.closest('#btn-unit-vocab-expand')) {
+        unitVocabExpanded = !unitVocabExpanded;
+        renderUnitModalBody();
+        return;
+      }
+      const vocabToggleBtn = e.target.closest('[data-toggle-unit-vocab]');
+      if (vocabToggleBtn) {
+        const vocabId = vocabToggleBtn.dataset.toggleUnitVocab;
+        const state = bridge.getState();
+        if (!state.srs || typeof state.srs !== 'object') state.srs = {};
+        const wasMastered = state.srs[vocabId]?.level === 'mastered';
+        if (wasMastered) {
+          delete state.srs[vocabId];
+        } else {
+          state.srs[vocabId] =
+            root.HSKCore && typeof root.HSKCore.computeSrsRating === 'function'
+              ? root.HSKCore.computeSrsRating(state.srs[vocabId], 'mastered', Date.now(), 'meaning')
+              : { level: 'mastered', lastRated: Date.now(), nextReview: Date.now() + 7 * 86400000, intervalDays: 7, streak: 1 };
+        }
+        bridge.recordStudyMetric({ vocab: wasMastered ? 0 : 1, minutes: 0 });
+        bridge.saveState();
+        renderUnitModalBody();
+        bridge.renderAll();
+        const newBtn = $('unit-lesson-modal-body')?.querySelector(`[data-toggle-unit-vocab="${vocabId}"]`);
+        if (!wasMastered && newBtn) gameFx(newBtn, true, '+10 XP');
+        return;
+      }
       const markBtn = e.target.closest('[data-mark-lesson]');
       if (markBtn) {
         const lessonId = markBtn.dataset.markLesson;
         const state = bridge.getState();
+        const levelData = bridge.getLevelData(state.activeLevel);
+        const path = root.HSKCurriculum.buildLearningPath(state.activeLevel, levelData, state);
+        const unit = path.units.find((u) => u.id === activeUnitId) || path.units[0];
+
         state.completedLessons[lessonId] = { completedAt: Date.now(), score: 1, total: 1 };
-        bridge.recordStudyMetric({ minutes: 2 });
+        if (unit && lessonId.endsWith('-vocab')) {
+          if (!state.srs || typeof state.srs !== 'object') state.srs = {};
+          const now = Date.now();
+          let newlyMastered = 0;
+          unit.vocab.forEach((v) => {
+            if (state.srs[v.id]?.level !== 'mastered') {
+              state.srs[v.id] =
+                root.HSKCore && typeof root.HSKCore.computeSrsRating === 'function'
+                  ? root.HSKCore.computeSrsRating(state.srs[v.id], 'mastered', now, 'meaning')
+                  : { level: 'mastered', lastRated: now, nextReview: now + 7 * 86400000, intervalDays: 7, streak: 1 };
+              newlyMastered += 1;
+            }
+          });
+          bridge.recordStudyMetric({ vocab: newlyMastered, minutes: 2 });
+        } else if (unit && lessonId.endsWith('-grammar')) {
+          if (!state.masteredGrammar || typeof state.masteredGrammar !== 'object') state.masteredGrammar = {};
+          unit.grammar.forEach((g) => {
+            state.masteredGrammar[g.id] = true;
+          });
+          bridge.recordStudyMetric({ minutes: 2 });
+        } else {
+          bridge.recordStudyMetric({ minutes: 2 });
+        }
         bridge.saveState();
         renderUnitModalBody();
         bridge.renderAll();
-        bridge.showToast('Đã ghi nhận hoàn thành bài học!', 'success');
+        bridge.showToast('Đã đồng bộ tiến độ hoàn thành bài học!', 'success');
         return;
       }
       const optBtn = e.target.closest('[data-uq-id]');
       if (optBtn) {
-        unitQuizAnswers[optBtn.dataset.uqId] = Number(optBtn.dataset.uqOpt);
+        const qId = optBtn.dataset.uqId;
+        const oIdx = Number(optBtn.dataset.uqOpt);
+        unitQuizAnswers[qId] = oIdx;
         renderUnitModalBody();
         return;
       }
@@ -2376,7 +2769,18 @@
       if (e.target.closest('#btn-ls-play')) {
         listeningIsPlaying = true;
         $('ls-waveform')?.classList.add('is-playing');
-        bridge.speakChinese(item.hanzi, listeningSpeed);
+        const stopWave = () => {
+          listeningIsPlaying = false;
+          $('ls-waveform')?.classList.remove('is-playing');
+        };
+        bridge.speakChinese(item.hanzi, listeningSpeed, {
+          onStart: () => {
+            listeningIsPlaying = true;
+            $('ls-waveform')?.classList.add('is-playing');
+          },
+          onEnd: stopWave,
+          onError: stopWave,
+        });
         return;
       }
       if (e.target.closest('#btn-ls-stop')) {
@@ -2413,9 +2817,12 @@
         const ok = picked === item.answerIndex;
         const fb = $('ls-feedback');
         if (fb) {
-          fb.textContent = ok ? `✅ Chính xác! ${item.explanation}` : `❌ Chưa đúng (đã lưu Sổ lỗi sai). Đáp án: ${item.meaning}`;
+          fb.innerHTML = ok
+            ? `${ico('check-circle', 14)} Chính xác! ${esc(item.explanation)}`
+            : `${ico('x-circle', 14)} Chưa đúng (đã lưu Sổ lỗi sai). Đáp án: ${esc(item.meaning)}`;
           fb.className = `mistake-retry-feedback ${ok ? 'is-ok' : 'is-err'}`;
         }
+        gameFx(optBtn, ok, '+10 XP');
         if (ok) {
           bridge.recordStudyMetric({ listening: 1, minutes: 1 });
           bgPostUser('/user/sessions', {
@@ -2440,8 +2847,8 @@
         const fb = $('ls-feedback');
         if (fb) {
           fb.textContent = ok
-            ? `✅ Chính xác! Toàn câu: ${item.hanzi}`
-            : `❌ Chưa đúng (đã lưu Sổ lỗi sai). Đáp án điền vào: ${cloze.missing}`;
+            ? `Chính xác! Toàn câu: ${item.hanzi}`
+            : `Chưa đúng (đã lưu Sổ lỗi sai). Đáp án điền vào: ${cloze.missing}`;
           fb.className = `mistake-retry-feedback ${ok ? 'is-ok' : 'is-err'}`;
         }
         if (ok) {
@@ -2479,8 +2886,8 @@
         const fb = $('ls-feedback');
         if (fb) {
           fb.textContent = ok
-            ? `✅ Chính xác! ${item.hanzi}`
-            : `❌ Chưa khớp (đã lưu Sổ lỗi sai). Đáp án đúng: ${reorder.targetAnswer}`;
+            ? `Chính xác! ${item.hanzi}`
+            : `Chưa khớp (đã lưu Sổ lỗi sai). Đáp án đúng: ${reorder.targetAnswer}`;
           fb.className = `mistake-retry-feedback ${ok ? 'is-ok' : 'is-err'}`;
         }
         if (ok) {
@@ -2499,8 +2906,8 @@
         const fb = $('ls-feedback');
         if (fb) {
           fb.textContent = ok
-            ? `✅ Tuyệt vời! Script: ${item.hanzi}`
-            : `❌ Script chuẩn là: ${item.hanzi} (${item.pinyin})`;
+            ? `Tuyệt vời! Script: ${item.hanzi}`
+            : `Script chuẩn là: ${item.hanzi} (${item.pinyin})`;
           fb.className = `mistake-retry-feedback ${ok ? 'is-ok' : 'is-err'}`;
         }
         if (ok) {
@@ -2585,7 +2992,7 @@
         const fb = $('wl-feedback-box');
         if (fb) {
           fb.classList.remove('hidden');
-          fb.innerHTML = `<div class="ai-tutor-box">${ok ? `✅ Chính xác! ${esc(task.correctAnswer)}` : `❌ Chưa đúng. Trật tự chuẩn: ${esc(task.correctAnswer)}`}</div>`;
+          fb.innerHTML = `<div class="ai-tutor-box">${ok ? `${ico('check-circle', 14)} Chính xác! ${esc(task.correctAnswer)}` : `${ico('x-circle', 14)} Chưa đúng. Trật tự chuẩn: ${esc(task.correctAnswer)}`}</div>`;
         }
         if (ok) {
           bridge.recordStudyMetric({ writing: 1, minutes: 2 });
@@ -2600,7 +3007,7 @@
         const fb = $('wl-feedback-box');
         if (fb) {
           fb.classList.remove('hidden');
-          fb.innerHTML = `<div class="ai-tutor-box">${ok ? `✅ Chính xác! ${esc(task.explanation)}` : `❌ Chưa đúng. Đáp án: ${esc(task.sampleAnswer)}. ${esc(task.explanation)}`}</div>`;
+          fb.innerHTML = `<div class="ai-tutor-box">${ok ? `${ico('check-circle', 14)} Chính xác! ${esc(task.explanation)}` : `${ico('x-circle', 14)} Chưa đúng. Đáp án: ${esc(task.sampleAnswer)}. ${esc(task.explanation)}`}</div>`;
         }
         if (ok) {
           bridge.recordStudyMetric({ writing: 1, minutes: 1 });
@@ -2615,11 +3022,11 @@
         if (!fb) return;
         fb.classList.remove('hidden');
         if (val.length < 3) {
-          fb.innerHTML = '<div class="ai-tutor-box">⚠️ Hãy viết ít nhất 1 câu tiếng Trung hoàn chỉnh trước khi kiểm tra.</div>';
+          fb.innerHTML = '<div class="ai-tutor-box">Hãy viết ít nhất 1 câu tiếng Trung hoàn chỉnh trước khi kiểm tra.</div>';
           return;
         }
         fb.innerHTML = `<div class="ai-tutor-box">
-          <strong>${missing.length === 0 ? '✅ Đạt yêu cầu từ khóa!' : '⚠️ Thiếu từ khóa:'}</strong>
+          <strong>${missing.length === 0 ? 'Đạt yêu cầu từ khóa!' : 'Thiếu từ khóa:'}</strong>
           <div>${missing.length === 0 ? 'Bạn đã dùng đủ từ khóa gợi ý.' : `Hãy bổ sung: ${esc(missing.join(', '))}`}</div>
         </div>`;
         bridge.recordStudyMetric({ writing: 1, minutes: 2 });
@@ -2638,44 +3045,73 @@
           fb.classList.remove('hidden');
           fb.innerHTML = '<div class="skeleton-card"><div class="skeleton-line"></div><div class="skeleton-line short"></div></div>';
         }
+        const renderWritingResult = (r) => {
+          if (!fb) return;
+          const errHtml = r.definiteErrors?.length
+            ? `<div class="wl-errors-box"><strong>Lỗi chắc chắn cần sửa:</strong><ul>${r.definiteErrors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`
+            : `<div class="wl-errors-box is-clean"><strong>${ico('check-circle', 14)} Không phát hiện lỗi ngữ pháp/trật tự từ rõ ràng.</strong></div>`;
+          const sugHtml = r.styleSuggestions?.length
+            ? `<div class="wl-suggestions-box"><strong>Gợi ý diễn đạt tự nhiên hơn (không bắt buộc):</strong><ul>${r.styleSuggestions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`
+            : '';
+          fb.innerHTML = `
+            <div class="ai-tutor-box" aria-live="polite">
+              <strong>${r.offlineFallback ? 'Chấm bài Rule-based Offline' : 'AI Chấm bài'} (HSK 3.0): ${r.score}/10</strong>
+              ${r.correctedSentence ? `<div><strong>Câu gợi ý:</strong> <span class="hanzi" lang="zh-CN">${esc(r.correctedSentence)}</span></div>` : ''}
+              ${r.correctedPinyin ? `<div class="muted-meta">${esc(r.correctedPinyin)}</div>` : ''}
+              <div>${esc(r.summary)}</div>
+              ${errHtml}
+              ${sugHtml}
+            </div>`;
+        };
         try {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            throw new Error('OFFLINE_FALLBACK');
+          }
           const prompt = root.HSKAiService.buildWritingGradingPrompt(bridge.getState().activeLevel, task, val);
           const rawRes = await bridge.callGeminiJSON({ prompt, useGrounding: false, feature: 'writing_grade' });
           const check = root.HSKAiService.validateAiOutput('writingFeedback', rawRes);
           if (!check.valid) throw new Error(check.error);
-          const r = check.cleaned;
-          if (fb) {
-            const errHtml = r.definiteErrors?.length
-              ? `<div class="wl-errors-box"><strong>❌ Lỗi chắc chắn cần sửa:</strong><ul>${r.definiteErrors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`
-              : `<div class="wl-errors-box is-clean"><strong>✅ Không phát hiện lỗi ngữ pháp/trật tự từ rõ ràng.</strong></div>`;
-            const sugHtml = r.styleSuggestions?.length
-              ? `<div class="wl-suggestions-box"><strong>💡 Gợi ý diễn đạt tự nhiên hơn (không bắt buộc):</strong><ul>${r.styleSuggestions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`
-              : '';
-            fb.innerHTML = `
-              <div class="ai-tutor-box">
-                <strong>✨ AI Chấm bài (HSK 3.0): ${r.score}/10</strong>
-                ${r.correctedSentence ? `<div><strong>Câu gợi ý:</strong> <span class="hanzi" lang="zh-CN">${esc(r.correctedSentence)}</span></div>` : ''}
-                ${r.correctedPinyin ? `<div class="muted-meta">${esc(r.correctedPinyin)}</div>` : ''}
-                <div>${esc(r.summary)}</div>
-                ${errHtml}
-                ${sugHtml}
-              </div>`;
-          }
+          renderWritingResult(check.cleaned);
           bridge.recordStudyMetric({ writing: 1, minutes: 3 });
           bridge.saveState();
         } catch (err) {
-          if (fb) {
-            fb.innerHTML = `<div class="ai-tutor-box">❌ ${esc(err.message)}</div>`;
+          if (root.HSKAiService?.buildRuleBasedWritingFallback) {
+            const fbRes = root.HSKAiService.buildRuleBasedWritingFallback(bridge.getState().activeLevel, task, val);
+            renderWritingResult(fbRes);
+            bridge.recordStudyMetric({ writing: 1, minutes: 2 });
+            bridge.saveState();
+          } else if (fb) {
+            fb.innerHTML = `<div class="ai-tutor-box">${ico('x-circle', 14)} ${esc(err.message)}</div>`;
           }
         }
       }
     });
 
-    // Analytics AI Study Coach & Weakness Tracker
+    // Analytics AI Learning Advisor (R5.3) & Weakness Tracker
+    let lastAdvisorPlan = null;
     $('analytics-root')?.addEventListener('click', async (e) => {
       const weakBtn = e.target.closest('[data-weakness-go]');
       if (weakBtn) {
         bridge.switchTab(weakBtn.dataset.weaknessGo || 'flashcards');
+        return;
+      }
+      if (e.target.closest('#btn-apply-advisor-contract')) {
+        if (!lastAdvisorPlan) return;
+        const state = bridge.getState();
+        state.contract = {
+          ...(state.contract || {}),
+          weeklyMinutesGoal: Number(lastAdvisorPlan.recommendedMinutes) || 120,
+          weeklyDaysGoal: Number(lastAdvisorPlan.recommendedDays) || 5,
+          focusSkill: lastAdvisorPlan.prioritySkill || 'balanced',
+          updatedAt: Date.now(),
+        };
+        if (state.profile) {
+          state.profile.weeklyGoalDays = state.contract.weeklyDaysGoal;
+        }
+        bridge.saveState();
+        bgPutUser('/user/contract', state.contract);
+        renderDashboardActionPanel();
+        bridge.showToast('Đã áp dụng gợi ý của AI Cố vấn vào Cam kết tuần!', 'success');
         return;
       }
       const btn = e.target.closest('#btn-ai-study-coach');
@@ -2684,22 +3120,55 @@
       if (!slot) return;
       slot.classList.remove('hidden');
       slot.innerHTML = '<div class="skeleton-card"><div class="skeleton-line"></div><div class="skeleton-line short"></div></div>';
+      const state = bridge.getState();
+      const analytics = root.HSKCore.computeSkillAnalytics(state, root.HSK_DEFAULT_DATA || {});
+      const renderAdvisor = (r, isOffline = false) => {
+        lastAdvisorPlan = r;
+        slot.innerHTML = `
+          <div class="ai-tutor-box" aria-live="polite">
+            <strong>${isOffline ? 'Cố vấn Rule-based (Offline / Miễn phí)' : 'AI Cố vấn Học tập (Cache riêng tư 24h)'}</strong>
+            <p>${esc(r.advice)}</p>
+            <ul>${(r.dailyFocus || []).map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
+            <button type="button" id="btn-apply-advisor-contract" class="btn btn-primary btn-xs" style="margin-top:0.5rem;">
+              ${ico('check-circle', 14)} Áp dụng vào Cam kết tuần (${Number(r.recommendedMinutes) || 120}p / ${Number(r.recommendedDays) || 5} ngày)
+            </button>
+          </div>`;
+      };
       try {
-        const state = bridge.getState();
-        const analytics = root.HSKCore.computeSkillAnalytics(state, root.HSK_DEFAULT_DATA || {});
-        const prompt = root.HSKAiService.buildStudyCoachPrompt(state.activeLevel, analytics);
-        const raw = await bridge.callGeminiJSON({ prompt, useGrounding: false, feature: 'study_coach' });
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          throw new Error('OFFLINE_FALLBACK');
+        }
+        const prompt = root.HSKAiService.buildLearningAdvisorPrompt
+          ? root.HSKAiService.buildLearningAdvisorPrompt({
+              level: state.activeLevel,
+              analytics,
+              contract: state.contract || {},
+              recentJournals: state.journals || [],
+            })
+          : root.HSKAiService.buildStudyCoachPrompt(state.activeLevel, analytics);
+        const uSalt = state.auth?.username || state.profile?.username || 'guest';
+        const cacheKey = root.HSKAiService.computeAiCacheKey
+          ? root.HSKAiService.computeAiCacheKey('ai_advisor', state.activeLevel, `${analytics.masteredVocab}_${analytics.dueCount}_${state.journals?.length || 0}`, 'user', uSalt)
+          : '';
+        const raw = await bridge.callGeminiJSON({
+          prompt,
+          useGrounding: false,
+          feature: 'ai_advisor',
+          cacheKey,
+          cacheScope: 'user',
+        });
         const check = root.HSKAiService.validateAiOutput('studyCoach', raw);
         if (!check.valid) throw new Error(check.error);
-        const r = check.cleaned;
-        slot.innerHTML = `
-          <div class="ai-tutor-box">
-            <strong>🤖 Kế hoạch 7 ngày cá nhân hóa</strong>
-            <p>${esc(r.advice)}</p>
-            <ul>${r.dailyFocus.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
-          </div>`;
-      } catch (err) {
-        slot.innerHTML = `<div class="ai-tutor-box">❌ ${esc(err.message)}</div>`;
+        renderAdvisor({
+          ...check.cleaned,
+          recommendedMinutes: Number(raw.recommendedMinutes) || 120,
+          recommendedDays: Number(raw.recommendedDays) || 5,
+        }, false);
+      } catch (_) {
+        const fbPlan = root.HSKAiService?.buildRuleBasedAdvisorFallback
+          ? root.HSKAiService.buildRuleBasedAdvisorFallback({ level: state.activeLevel, analytics })
+          : { prioritySkill: 'vocab', recommendedMinutes: 120, recommendedDays: 5, advice: 'Ưu tiên ôn các thẻ SRS đến hạn trước.', dailyFocus: ['Ôn 15 thẻ SRS/ngày'] };
+        renderAdvisor(fbPlan, true);
       }
     });
 
@@ -2915,6 +3384,54 @@
         bridge.reloadCms?.();
         loadAdminConsoleTab('cms');
         bridge.showToast('Đã xóa học liệu CMS.', 'info');
+        return;
+      }
+      if (e.target.closest('#btn-kl-cms-create')) {
+        const category = $('kl-cms-cat')?.value || 'language';
+        const level = Number($('kl-cms-level')?.value) || 1;
+        const title = ($('kl-cms-title')?.value || '').trim();
+        const source = ($('kl-cms-source')?.value || 'HSK 3.0 (GF0025-2021) · Biên soạn HSK Hub').trim();
+        const sourceUrl = ($('kl-cms-url')?.value || '').trim();
+        const status = $('kl-cms-status')?.value || 'draft';
+        const content = ($('kl-cms-content')?.value || '').trim();
+        if (!title || content.length < 40) {
+          bridge.showToast('Cần nhập tiêu đề và nội dung tối thiểu 40 ký tự.', 'warning');
+          return;
+        }
+        const res = await apiFetch('/admin/knowledge', {
+          method: 'POST',
+          admin: true,
+          body: { category, level, title, source, sourceUrl, status, content },
+        });
+        if (res?.ok) {
+          bridge.showToast('Đã lưu bài Thư viện vào D1!', 'success');
+          bridge.reloadKnowledge?.();
+          loadAdminConsoleTab('knowledge_cms');
+        }
+        return;
+      }
+      const klCmsStatusBtn = e.target.closest('[data-kl-cms-status]');
+      if (klCmsStatusBtn) {
+        const [id, status] = klCmsStatusBtn.dataset.klCmsStatus.split(':');
+        const res = await apiFetch(`/admin/knowledge/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          admin: true,
+          body: { status },
+        });
+        if (res?.ok) {
+          bridge.showToast(`Đã chuyển trạng thái bài Thư viện sang "${status}".`, 'success');
+          bridge.reloadKnowledge?.();
+          loadAdminConsoleTab('knowledge_cms');
+        }
+        return;
+      }
+      const klCmsDelBtn = e.target.closest('[data-kl-cms-delete]');
+      if (klCmsDelBtn) {
+        const id = klCmsDelBtn.dataset.klCmsDelete;
+        await apiFetch(`/admin/knowledge/${encodeURIComponent(id)}`, { method: 'DELETE', admin: true });
+        bridge.reloadKnowledge?.();
+        loadAdminConsoleTab('knowledge_cms');
+        bridge.showToast('Đã xóa bài Thư viện trên D1.', 'info');
         return;
       }
       if (e.target.closest('#btn-cms-publish-version')) {

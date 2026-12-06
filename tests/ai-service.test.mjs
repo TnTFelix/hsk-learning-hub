@@ -73,4 +73,51 @@ describe('AI Service & Output Validator (services/ai-service.js)', () => {
     assert.notEqual(k1, k3);
     assert.match(k1, /^ai_tutor_h1_[0-9a-z]+$/);
   });
+
+  it('keeps 4 AI roles independent, uses isolated cache scopes, and provides 5 rule-based offline fallbacks', () => {
+    assert.equal(AiSvc.SPEAKING_SCENARIOS.length, 24);
+    for (let lvl = 1; lvl <= 6; lvl += 1) {
+      assert.equal(AiSvc.SPEAKING_SCENARIOS.filter((s) => s.level === lvl).length, 4);
+    }
+
+    const tutorPrompt = AiSvc.buildAiTutorPrompt({
+      itemType: 'vocab',
+      level: 2,
+      item: { hanzi: '因为', pinyin: 'yīnwèi', meaning: 'bởi vì' },
+    });
+    assert.match(tutorPrompt, /AI Tutor/);
+    assert.match(tutorPrompt, /TUYỆT ĐỐI KHÔNG tự mở kịch bản/);
+
+    const advisorPrompt = AiSvc.buildLearningAdvisorPrompt({
+      level: 3,
+      analytics: { masteredVocab: 120, totalVocab: 973, dueCount: 30, skills: { listening: 20 } },
+      contract: { weeklyMinutesGoal: 120, weeklyDaysGoal: 5 },
+    });
+    assert.match(advisorPrompt, /Learning Advisor/);
+    assert.match(advisorPrompt, /120\/973/);
+
+    const compPrompt = AiSvc.buildLearningCompanionPrompt({ level: 1, gapDays: 4, packMinutes: 10 });
+    assert.match(compPrompt, /Companion/);
+    assert.match(compPrompt, /10 phút/);
+
+    const gKey = AiSvc.computeAiCacheKey('ai_tutor_vocab', 1, 'hsk1-vx-123', 'global');
+    assert.match(gKey, /^g:vocab:/);
+    const uKeyA = AiSvc.computeAiCacheKey('ai_advisor', 2, 'stats', 'user', 'alice');
+    const uKeyB = AiSvc.computeAiCacheKey('ai_advisor', 2, 'stats', 'user', 'bob');
+    assert.match(uKeyA, /^u:alice:/);
+    assert.notEqual(uKeyA, uKeyB);
+
+    const fbTutor = AiSvc.buildRuleBasedTutorFallback({ itemType: 'vocab', item: { hanzi: '朋友', pinyin: 'péngyou', meaning: 'bạn bè' } });
+    assert.match(fbTutor, /Rule-based Offline/);
+    const fbSpeak = AiSvc.buildRuleBasedSpeakingFallback({ level: 3, userMessage: '你好' });
+    assert.ok(fbSpeak.replyHz && fbSpeak.offlineFallback);
+    const fbAdv = AiSvc.buildRuleBasedAdvisorFallback({ level: 2, analytics: { dueCount: 35, skills: { listening: 10, reading: 40 } } });
+    assert.equal(fbAdv.prioritySkill, 'vocab');
+    assert.equal(fbAdv.offlineFallback, true);
+    const fbComp = AiSvc.buildRuleBasedCompanionFallback({ packMinutes: 5, dueCount: 10 });
+    assert.equal(fbComp.steps.length, 3);
+    const fbWrite = AiSvc.buildRuleBasedWritingFallback(1, { keywords: ['学习'], sampleAnswer: '我每天学习汉语。' }, '我学习。');
+    assert.equal(fbWrite.offlineFallback, true);
+    assert.ok(fbWrite.score >= 1);
+  });
 });

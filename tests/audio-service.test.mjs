@@ -150,4 +150,203 @@ describe('Audio & TTS Service (services/audio-service.js)', () => {
     );
     assert.equal(errors.length, 0);
   });
+
+  it('fires onStart and onEnd callbacks cleanly on Web Speech, /tts fallback, and stopSpeaking()', () => {
+    let spokenUtter = null;
+    const ctrl = AudioSvc.createSpeechController({
+      getProxyUrl: () => 'https://proxy.example',
+      env: {
+        window: {
+          speechSynthesis: {
+            getVoices: () => [{ lang: 'zh-CN' }],
+            speak: (u) => {
+              spokenUtter = u;
+            },
+            cancel: () => {},
+          },
+        },
+        navigator: { userAgent: 'Chrome/131.0' },
+        SpeechSynthesisUtterance: class {
+          constructor(txt) {
+            this.text = txt;
+          }
+        },
+      },
+    });
+
+    let started = 0;
+    let ended = 0;
+    ctrl.speakChinese('今天天气很好。', 1.0, {
+      onStart: () => {
+        started += 1;
+      },
+      onEnd: () => {
+        ended += 1;
+      },
+    });
+    assert.equal(started, 1);
+    assert.equal(ended, 0);
+    spokenUtter.onend();
+    assert.equal(ended, 1);
+
+    ctrl.speakChinese('我们一起去学习。', 1.0, {
+      onStart: () => {
+        started += 1;
+      },
+      onEnd: () => {
+        ended += 1;
+      },
+    });
+    assert.equal(started, 2);
+    ctrl.stopSpeaking();
+    assert.equal(ended, 2);
+  });
+
+  it('prefers clear zh-CN voices, sets max volume (1.0), and executes 2-beat sandhi contrast at 0.85x', async () => {
+    const pickedVoice = AudioSvc.pickBestZhVoice([
+      { lang: 'en-US', name: 'Google US English' },
+      { lang: 'zh-TW', name: 'Google 國語' },
+      { lang: 'zh-CN', name: 'Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)' },
+      { lang: 'zh-CN', name: 'Generic zh-CN' },
+    ]);
+    assert.equal(pickedVoice.name, 'Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)');
+
+    const spoken = [];
+    const steps = [];
+    let ended = false;
+
+    const ctrl = AudioSvc.createSpeechController({
+      getProxyUrl: () => 'https://proxy.example',
+      env: {
+        window: {
+          speechSynthesis: {
+            getVoices: () => [
+              { lang: 'zh-CN', name: 'Microsoft Xiaoxiao Online (Natural)' },
+            ],
+            speak: (u) => {
+              spoken.push({ text: u.text, rate: u.rate, volume: u.volume, lang: u.lang });
+              setTimeout(() => u.onend && u.onend(), 5);
+            },
+            cancel: () => {},
+          },
+        },
+        navigator: { userAgent: 'Chrome/131.0' },
+        SpeechSynthesisUtterance: class {
+          constructor(txt) {
+            this.text = txt;
+          }
+        },
+      },
+    });
+
+    await new Promise((resolve) => {
+      ctrl.speakSandhiContrast(
+        {
+          hanzi: '你好',
+          writtenPinyin: 'nǐ hǎo',
+          spokenPinyin: 'ní hǎo',
+          syllables: [
+            { hanzi: '你', basePinyin: 'nǐ', sandhiPinyin: 'ní' },
+            { hanzi: '好', basePinyin: 'hǎo', sandhiPinyin: 'hǎo' },
+          ],
+        },
+        {
+          rate: 0.85,
+          pauseMs: 20,
+          beatPauseMs: 25,
+          onStep: (st) => steps.push(st),
+          onEnd: () => {
+            ended = true;
+            resolve();
+          },
+        }
+      );
+    });
+
+    assert.equal(ended, true);
+    assert.deepEqual(
+      spoken.map((s) => s.text),
+      ['你', '好', '你好']
+    );
+    assert.ok(spoken.every((s) => s.volume === 1.0 && s.rate === 0.85 && s.lang === 'zh-CN'));
+    assert.equal(steps.length, 3);
+    assert.equal(steps[0].beat, 1);
+    assert.equal(steps[0].syllableIndex, 0);
+    assert.equal(steps[1].beat, 1);
+    assert.equal(steps[1].syllableIndex, 1);
+    assert.equal(steps[2].beat, 2);
+  });
+
+  it('plays static base and sandhi MP3 audio files in 2-beat contrast when Audio is available', async () => {
+    const playedSrcs = [];
+    class MockAudio {
+      constructor() {
+        this.src = '';
+        this.playbackRate = 1;
+        this.volume = 1;
+      }
+      play() {
+        playedSrcs.push({ src: this.src, rate: this.playbackRate, volume: this.volume });
+        setTimeout(() => this.onended && this.onended(), 5);
+        return Promise.resolve();
+      }
+      pause() {}
+      removeAttribute() {
+        this.src = '';
+      }
+      load() {}
+    }
+
+    const ctrl = AudioSvc.createSpeechController({
+      getProxyUrl: () => 'https://proxy.example',
+      env: {
+        window: {},
+        navigator: { userAgent: 'Chrome/131.0' },
+        Audio: MockAudio,
+      },
+    });
+
+    await new Promise((resolve) => {
+      ctrl.speakSandhiContrast(
+        {
+          hanzi: '不是',
+          writtenPinyin: 'bù shì',
+          spokenPinyin: 'bú shì',
+          syllables: [
+            {
+              hanzi: '不',
+              basePinyin: 'bù',
+              sandhiPinyin: 'bú',
+              audioFile: 'assets/audio/pinyin/bu4.mp3',
+              sandhiAudioFile: 'assets/audio/pinyin/bu2.mp3',
+            },
+            {
+              hanzi: '是',
+              basePinyin: 'shì',
+              sandhiPinyin: 'shì',
+              audioFile: 'assets/audio/pinyin/shi4.mp3',
+              sandhiAudioFile: 'assets/audio/pinyin/shi4.mp3',
+            },
+          ],
+        },
+        {
+          rate: 0.85,
+          pauseMs: 10,
+          beatPauseMs: 15,
+          onEnd: resolve,
+        }
+      );
+    });
+
+    assert.deepEqual(
+      playedSrcs.map((x) => x.src),
+      [
+        'assets/audio/pinyin/bu4.mp3',
+        'assets/audio/pinyin/shi4.mp3',
+        'assets/audio/pinyin/bu2.mp3',
+        'assets/audio/pinyin/shi4.mp3',
+      ]
+    );
+    assert.ok(playedSrcs.every((x) => x.volume === 1.0));
+  });
 });

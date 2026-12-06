@@ -168,11 +168,58 @@ const finalsGroups = (basePinyin.finalsGroups || []).map((g) => ({
   })),
 }));
 
+const TONE_CHAR_TO_BASE_NUM = {
+  ā: 'a1', á: 'a2', ǎ: 'a3', à: 'a4',
+  ē: 'e1', é: 'e2', ě: 'e3', è: 'e4',
+  ī: 'i1', í: 'i2', ǐ: 'i3', ì: 'i4',
+  ō: 'o1', ó: 'o2', ǒ: 'o3', ò: 'o4',
+  ū: 'u1', ú: 'u2', ǔ: 'u3', ù: 'u4',
+  ǖ: 'v1', ǘ: 'v2', ǚ: 'v3', ǜ: 'v4',
+};
+
+function pinyinToOptionalAudio(py) {
+  const raw = String(py || '').trim().toLowerCase();
+  if (!raw) return null;
+  let tone = '5';
+  let base = '';
+  for (const ch of raw) {
+    if (TONE_CHAR_TO_BASE_NUM[ch]) {
+      base += TONE_CHAR_TO_BASE_NUM[ch][0];
+      tone = TONE_CHAR_TO_BASE_NUM[ch][1];
+    } else if (ch === 'ü') {
+      base += 'v';
+    } else if (/[a-z]/.test(ch)) {
+      base += ch;
+    }
+  }
+  if (!base) return null;
+  const candidates = [
+    `${base.replace(/v/g, 'u')}${tone}.mp3`,
+    `${base.replace(/v/g, 'uu')}${tone}.mp3`,
+    `${base}${tone}.mp3`,
+  ];
+  for (const fname of candidates) {
+    if (existingMp3.has(fname)) return `assets/audio/pinyin/${fname}`;
+  }
+  return null;
+}
+
 const sandhiRules = (basePinyin.sandhiRules || []).map((r) => ({
   ...r,
   examples: (r.examples || []).map((ex) => ({
     ...ex,
-    audioFile: pickAudio([ex.hanzi.startsWith('不') ? 'bu2' : ex.hanzi.startsWith('一') ? 'yi4' : 'ni3']),
+    contrastMode: Array.isArray(ex.syllables) && ex.syllables.length >= 2 ? 'two-beat' : 'single',
+    syllables: (ex.syllables || []).map((s) => {
+      const baseAudio = pinyinToOptionalAudio(s.basePinyin);
+      const sandhiAudio = s.changed
+        ? pinyinToOptionalAudio(s.sandhiPinyin)
+        : pinyinToOptionalAudio(s.sandhiPinyin || s.basePinyin) || baseAudio;
+      return {
+        ...s,
+        ...(baseAudio ? { audioFile: baseAudio } : {}),
+        ...(sandhiAudio ? { sandhiAudioFile: sandhiAudio } : {}),
+      };
+    }),
   })),
 }));
 

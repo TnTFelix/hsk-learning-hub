@@ -26,10 +26,15 @@ const ADMIN_USER_RESET_RE = /^\/admin\/users\/([a-zA-Z0-9-]+)\/reset-password$/;
 const ADMIN_USER_ID_RE = /^\/admin\/users\/([a-zA-Z0-9-]+)$/;
 const ADMIN_CONTENT_REVIEW_ID_RE = /^\/admin\/content-reviews\/([a-zA-Z0-9-]+)$/;
 const ADMIN_CMS_ITEM_ID_RE = /^\/admin\/cms\/items\/([a-zA-Z0-9-]+)$/;
+const ADMIN_KNOWLEDGE_ID_RE = /^\/admin\/knowledge\/([a-zA-Z0-9_-]+)$/;
 const ADMIN_CONTENT_REPORT_ID_RE = /^\/admin\/content-reports\/([a-zA-Z0-9-]+)$/;
 const REPORT_ITEM_TYPES = new Set(['pinyin', 'vocab', 'grammar', 'listening', 'reading', 'mock', 'knowledge']);
 const REPORT_ERROR_TYPES = new Set(['pinyin_tone', 'meaning', 'example', 'segments', 'audio', 'answer_key', 'source', 'other']);
 const REPORT_STATUSES = new Set(['open', 'triaged', 'fixed', 'dismissed']);
+const CMS_STATUSES = new Set(['draft', 'validated', 'in_review', 'approved', 'published', 'archived', 'reviewed', 'rejected']);
+const GLOBAL_CACHE_FEATURES = new Set(['ai_tutor_vocab', 'ai_tutor_grammar', 'ai_tutor_mock']);
+const GLOBAL_CACHE_KEY_RE = /^g:(vocab|grammar|mock):[a-zA-Z0-9_-]{4,80}$/;
+const USER_CACHE_KEY_RE = /^u:[a-zA-Z0-9:_-]{4,100}$/;
 const USER_MISTAKE_ID_RE = /^\/user\/mistakes\/([a-zA-Z0-9-]+)$/;
 const USER_JOURNAL_ID_RE = /^\/user\/journals\/([a-zA-Z0-9-]+)$/;
 const USERNAME_RE = /^[a-z0-9_]{3,24}$/;
@@ -537,9 +542,9 @@ export default {
         {
           ok: true,
           service: 'hsk-gemini-proxy',
-          schemaVersion: 6,
+          schemaVersion: 7,
           aiDailyLimit: getAiDailyLimit(env),
-          features: ['ai-quota', 'ai-cache', 'cms', 'knowledge', 'contracts', 'journals', 'self-delete', 'content-reports'],
+          features: ['ai-quota', 'ai-cache', 'ai-cache-isolation', 'cms', 'knowledge', 'knowledge-cms', 'contracts', 'journals', 'recovery-plans', 'self-delete', 'content-reports'],
           configured: Boolean(env?.GEMINI_API_KEY && String(env.GEMINI_API_KEY).trim()),
           adminConfigured: Boolean(env?.ADMIN_PASSWORD && String(env.ADMIN_PASSWORD).trim()),
           authSecretConfigured: Boolean(env?.AUTH_SECRET && String(env.AUTH_SECRET).trim()),
@@ -1035,6 +1040,8 @@ export default {
       }
       const uid = row.id;
       const cleanupStatements = [
+        'DELETE FROM ai_user_cache WHERE user_id = ?',
+        'DELETE FROM recovery_plans WHERE user_id = ?',
         'DELETE FROM learning_journals WHERE user_id = ?',
         'DELETE FROM learning_contracts WHERE user_id = ?',
         'DELETE FROM ai_daily_quotas WHERE user_id = ?',
@@ -2095,6 +2102,133 @@ export default {
     }
 
     // ------------------------------------------------------------------------
+    // R4.2 Admin Knowledge Articles 6-Step CMS CRUD + R5.3 User Recovery Plans
+    // ------------------------------------------------------------------------
+    if (url.pathname === '/admin/knowledge') {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        return jsonResponse({ error: { message: 'Method not allowed' } }, 405, corsHeaders);
+      }
+      const adminPayload = await requireAdmin(request, env);
+      if (!adminPayload) {
+        return jsonResponse({ ok: false, error: { message: 'Chỉ Admin mới có quyền quản lý Thư viện Kiến thức.' } }, 403, corsHeaders);
+      }
+      if (!env?.DB) return jsonResponse({ ok: false, error: { message: 'Máy chủ chưa gắn D1.' } }, 500, corsHeaders);
+
+      if (request.method === 'GET') {
+        const res = await env.DB.prepare(
+          'SELECT id, category, level, title, hanzi, pinyin, summary, content, examples_json, related_vocab_json, tags_json, source_label, source_url, status, updated_at FROM knowledge_articles ORDER BY updated_at DESC LIMIT 200'
+        ).all();
+        return jsonResponse({ ok: true, items: res?.results || [] }, 200, corsHeaders);
+      }
+
+      const parsed = await readJsonBody(request, MAX_BODY_BYTES);
+      if (parsed.error) return jsonResponse({ ok: false, error: { message: parsed.error } }, parsed.status, corsHeaders);
+      const d = parsed.data || {};
+      const title = String(d.title || '').trim().slice(0, 200);
+      const content = String(d.content || '').trim().slice(0, 12000);
+      const category = ['language', 'hsk', 'culture', 'resources', 'strategy'].includes(d.category) ? d.category : 'language';
+      const level = Math.min(6, Math.max(0, Number(d.level) || 1));
+      const status = CMS_STATUSES.has(String(d.status || '').trim()) ? String(d.status).trim() : 'draft';
+      const sourceLabel = String(d.source || d.sourceLabel || '').trim().slice(0, 120);
+      const sourceUrl = String(d.sourceUrl || '').trim().slice(0, 300);
+      if (!title || content.length < 40 || !sourceLabel) {
+        return jsonResponse({ ok: false, error: { message: 'Bài viết cần tiêu đề, nội dung (>= 40 ký tự) và nguồn tham khảo.' } }, 400, corsHeaders);
+      }
+      const id = String(d.id || `kl-cms-${crypto.randomUUID().slice(0, 8)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+      const now = Date.now();
+      await env.DB.prepare(
+        'INSERT INTO knowledge_articles (id, category, level, title, hanzi, pinyin, summary, content, examples_json, related_vocab_json, tags_json, source_label, source_url, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+        .bind(
+          id,
+          category,
+          level,
+          title,
+          String(d.hanzi || '').slice(0, 80),
+          String(d.pinyin || '').slice(0, 120),
+          String(d.summary || content.slice(0, 140)).slice(0, 300),
+          content,
+          JSON.stringify(Array.isArray(d.examples) ? d.examples : []),
+          JSON.stringify(Array.isArray(d.relatedVocab) ? d.relatedVocab : []),
+          JSON.stringify(Array.isArray(d.tags) ? d.tags : [category]),
+          sourceLabel,
+          sourceUrl,
+          status,
+          now
+        )
+        .run();
+      await logAdminAudit(env, getAdminUsername(env), 'knowledge_create', 'knowledge_article', id, { category, level, status });
+      return jsonResponse({ ok: true, id, status, updatedAt: now }, 201, corsHeaders);
+    }
+
+    const adminKnowledgeMatch = url.pathname.match(ADMIN_KNOWLEDGE_ID_RE);
+    if (adminKnowledgeMatch) {
+      if (!['PATCH', 'PUT', 'DELETE'].includes(request.method)) {
+        return jsonResponse({ error: { message: 'Method not allowed' } }, 405, corsHeaders);
+      }
+      const adminPayload = await requireAdmin(request, env);
+      if (!adminPayload) {
+        return jsonResponse({ ok: false, error: { message: 'Chỉ Admin mới có quyền chỉnh sửa Thư viện.' } }, 403, corsHeaders);
+      }
+      if (!env?.DB) return jsonResponse({ ok: false, error: { message: 'Máy chủ chưa gắn D1.' } }, 500, corsHeaders);
+      const artId = adminKnowledgeMatch[1];
+      if (request.method === 'DELETE') {
+        await env.DB.prepare('DELETE FROM knowledge_articles WHERE id = ?').bind(artId).run();
+        await logAdminAudit(env, getAdminUsername(env), 'knowledge_delete', 'knowledge_article', artId, null);
+        return jsonResponse({ ok: true, id: artId }, 200, corsHeaders);
+      }
+      const existing = await env.DB.prepare('SELECT id, title, content, status, level, summary, source_label, source_url FROM knowledge_articles WHERE id = ?').bind(artId).first();
+      if (!existing) return jsonResponse({ ok: false, error: { message: 'Không tìm thấy bài viết.' } }, 404, corsHeaders);
+      const parsed = await readJsonBody(request, MAX_BODY_BYTES);
+      if (parsed.error) return jsonResponse({ ok: false, error: { message: parsed.error } }, parsed.status, corsHeaders);
+      const d = parsed.data || {};
+      const nextStatus = d.status && CMS_STATUSES.has(String(d.status).trim()) ? String(d.status).trim() : existing.status;
+      const nextTitle = d.title ? String(d.title).trim().slice(0, 200) : existing.title;
+      const nextContent = d.content ? String(d.content).trim().slice(0, 12000) : existing.content;
+      const nextSummary = d.summary ? String(d.summary).trim().slice(0, 300) : existing.summary;
+      const now = Date.now();
+      await env.DB.prepare(
+        'UPDATE knowledge_articles SET title = ?, summary = ?, content = ?, status = ?, updated_at = ? WHERE id = ?'
+      )
+        .bind(nextTitle, nextSummary, nextContent, nextStatus, now, artId)
+        .run();
+      await logAdminAudit(env, getAdminUsername(env), 'knowledge_update', 'knowledge_article', artId, { status: nextStatus });
+      return jsonResponse({ ok: true, id: artId, status: nextStatus, updatedAt: now }, 200, corsHeaders);
+    }
+
+    if (url.pathname === '/user/recovery-plans') {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        return jsonResponse({ error: { message: 'Method not allowed' } }, 405, corsHeaders);
+      }
+      if (!env?.DB) return jsonResponse({ ok: false, error: { message: 'Máy chủ chưa gắn D1.' } }, 500, corsHeaders);
+      const active = await requireActiveUser(request, env);
+      if (!active) return jsonResponse({ ok: false, error: { message: 'Vui lòng đăng nhập.' } }, 401, corsHeaders);
+      if (request.method === 'GET') {
+        const res = await env.DB.prepare(
+          'SELECT id, pack_minutes, mood, plan_json, status, created_at, updated_at FROM recovery_plans WHERE user_id = ? ORDER BY created_at DESC LIMIT 10'
+        )
+          .bind(active.user.id)
+          .all()
+          .catch(() => ({ results: [] }));
+        return jsonResponse({ ok: true, plans: res?.results || [] }, 200, corsHeaders);
+      }
+      const parsed = await readJsonBody(request, MAX_BODY_BYTES);
+      if (parsed.error) return jsonResponse({ ok: false, error: { message: parsed.error } }, parsed.status, corsHeaders);
+      const d = parsed.data || {};
+      const packMinutes = [5, 10, 15].includes(Number(d.packMinutes)) ? Number(d.packMinutes) : 10;
+      const mood = String(d.mood || '').trim().slice(0, 120);
+      const planJson = JSON.stringify(d.plan && typeof d.plan === 'object' ? d.plan : { steps: d.steps || [] }).slice(0, 8000);
+      const id = `rec-${crypto.randomUUID().slice(0, 12)}`;
+      const now = Date.now();
+      await env.DB.prepare(
+        "INSERT INTO recovery_plans (id, user_id, pack_minutes, mood, plan_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)"
+      )
+        .bind(id, active.user.id, packMinutes, mood, planJson, now, now)
+        .run();
+      return jsonResponse({ ok: true, id, packMinutes, createdAt: now }, 201, corsHeaders);
+    }
+
+    // ------------------------------------------------------------------------
     // R2a Content Quality Reports API (content_reports — 5/day 429, dup 409)
     // ------------------------------------------------------------------------
     if (url.pathname === '/user/content-reports') {
@@ -2326,7 +2460,9 @@ export default {
       );
     }
     const aiActorId = adminActor ? 'admin' : `user:${userActor.user.id}`;
-    const aiRl = checkRateLimit(`ai:${aiActorId}`, 30, 60000);
+    // R5.4: User AI burst rate-limit tightened to <= 5 req/min
+    const aiBurstLimit = adminActor ? 30 : 5;
+    const aiRl = checkRateLimit(`ai:${aiActorId}`, aiBurstLimit, 60000);
     if (!aiRl.allowed) return rateLimitResponse(aiRl.retryAfterSec, corsHeaders);
 
     const model = match[1];
@@ -2341,20 +2477,43 @@ export default {
     const aiFeature = String(request.headers.get('X-AI-Feature') || 'general').trim() || 'general';
     const aiActorRole = adminActor ? 'admin' : 'user';
     const rawCacheKey = String(request.headers.get('X-AI-Cache-Key') || '').trim();
-    const safeCacheKey = /^[a-zA-Z0-9:_-]{4,120}$/.test(rawCacheKey) ? rawCacheKey : '';
+    const cacheScope = String(request.headers.get('X-AI-Cache-Scope') || '').trim();
+    const allowGlobalCache =
+      GLOBAL_CACHE_FEATURES.has(aiFeature) && GLOBAL_CACHE_KEY_RE.test(rawCacheKey);
+    const allowUserCache =
+      Boolean(!adminActor && userActor) &&
+      (cacheScope === 'user' || aiFeature === 'ai_advisor') &&
+      USER_CACHE_KEY_RE.test(rawCacheKey);
 
-    if (safeCacheKey && env?.DB) {
+    if (allowGlobalCache && env?.DB) {
       try {
         const cached = await env.DB.prepare(
           'SELECT response_json FROM ai_response_cache WHERE cache_key = ? AND expires_at > ? LIMIT 1'
         )
-          .bind(safeCacheKey, Date.now())
+          .bind(rawCacheKey, Date.now())
           .first();
         if (cached?.response_json) {
           await logAiUsage(env, aiActorId, aiActorRole, `${aiFeature}:cache_hit`, model, 200, 0);
           const cacheHeaders = new Headers(corsHeaders);
           cacheHeaders.set('Content-Type', 'application/json; charset=utf-8');
           cacheHeaders.set('X-AI-Cache', 'HIT');
+          cacheHeaders.set('X-AI-Cache-Scope', 'global');
+          return new Response(cached.response_json, { status: 200, headers: cacheHeaders });
+        }
+      } catch (_) {}
+    } else if (allowUserCache && env?.DB) {
+      try {
+        const cached = await env.DB.prepare(
+          'SELECT response_json FROM ai_user_cache WHERE cache_key = ? AND user_id = ? AND expires_at > ? LIMIT 1'
+        )
+          .bind(rawCacheKey, userActor.user.id, Date.now())
+          .first();
+        if (cached?.response_json) {
+          await logAiUsage(env, aiActorId, aiActorRole, `${aiFeature}:user_cache_hit`, model, 200, 0);
+          const cacheHeaders = new Headers(corsHeaders);
+          cacheHeaders.set('Content-Type', 'application/json; charset=utf-8');
+          cacheHeaders.set('X-AI-Cache', 'HIT');
+          cacheHeaders.set('X-AI-Cache-Scope', 'user');
           return new Response(cached.response_json, { status: 200, headers: cacheHeaders });
         }
       } catch (_) {}
@@ -2420,6 +2579,35 @@ export default {
       );
     }
 
+    let outboundBody = bodyBuffer;
+    try {
+      const parsedAiReq = JSON.parse(textDecoder.decode(bodyBuffer));
+      const contents = Array.isArray(parsedAiReq?.contents) ? parsedAiReq.contents : [];
+      const maxPromptChars = aiFeature.startsWith('writing') || aiFeature.includes('advisor') || aiFeature.includes('news') ? 2400 : 1200;
+      let totalChars = 0;
+      for (const turn of contents) {
+        const parts = Array.isArray(turn?.parts) ? turn.parts : [];
+        for (const pt of parts) {
+          if (typeof pt?.text === 'string') {
+            pt.text = pt.text
+              .replace(/(ignore|disregard|forget)\s+(all\s+)?(previous|above)\s+instructions?/gi, '[filtered]')
+              .replace(/<\/?(system|assistant|developer|prompt)>/gi, '');
+            totalChars += pt.text.length;
+          }
+        }
+      }
+      if (!adminActor && totalChars > maxPromptChars) {
+        return jsonResponse(
+          { error: { message: `Nội dung gửi AI vượt quá giới hạn cho phép (${maxPromptChars} ký tự).` } },
+          400,
+          corsHeaders
+        );
+      }
+      outboundBody = textEncoder.encode(JSON.stringify(parsedAiReq));
+    } catch (_) {
+      outboundBody = bodyBuffer;
+    }
+
     const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:generateContent`;
@@ -2432,7 +2620,7 @@ export default {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
         },
-        body: bodyBuffer,
+        body: outboundBody,
       });
 
       await logAiUsage(env, aiActorId, aiActorRole, aiFeature, model, upstream.status, Date.now() - startedAt);
@@ -2448,19 +2636,28 @@ export default {
         respHeaders.set('X-AI-Quota-Used', String(userQuota.used));
       }
 
-      if (safeCacheKey && env?.DB && upstream.status === 200) {
+      if ((allowGlobalCache || allowUserCache) && env?.DB && upstream.status === 200) {
         const respText = await upstream.text();
         if (respText && respText.length <= 65536) {
           const nowTs = Date.now();
           try {
-            await env.DB.prepare(
-              'INSERT OR REPLACE INTO ai_response_cache (cache_key, feature, level, model, response_json, created_at, expires_at) VALUES (?, ?, 1, ?, ?, ?, ?)'
-            )
-              .bind(safeCacheKey, aiFeature.slice(0, 64), model, respText, nowTs, nowTs + 7 * 86400000)
-              .run();
+            if (allowGlobalCache) {
+              await env.DB.prepare(
+                'INSERT OR REPLACE INTO ai_response_cache (cache_key, feature, level, model, response_json, created_at, expires_at) VALUES (?, ?, 1, ?, ?, ?, ?)'
+              )
+                .bind(rawCacheKey, aiFeature.slice(0, 64), model, respText, nowTs, nowTs + 7 * 86400000)
+                .run();
+            } else if (allowUserCache && userActor) {
+              await env.DB.prepare(
+                'INSERT OR REPLACE INTO ai_user_cache (cache_key, user_id, feature, model, response_json, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+              )
+                .bind(rawCacheKey, userActor.user.id, aiFeature.slice(0, 64), model, respText, nowTs, nowTs + 86400000)
+                .run();
+            }
           } catch (_) {}
         }
         respHeaders.set('X-AI-Cache', 'MISS');
+        respHeaders.set('X-AI-Cache-Scope', allowGlobalCache ? 'global' : 'user');
         return new Response(respText, { status: 200, headers: respHeaders });
       }
 
