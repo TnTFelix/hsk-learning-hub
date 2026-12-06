@@ -60,6 +60,7 @@
 
   const speechController = AudioSvc.createSpeechController({
     getProxyUrl: () => getEffectiveProxyUrl(),
+    preferExpressiveProxy: true,
     onError: (msg) => showToast(msg, 'error'),
   });
 
@@ -2787,7 +2788,12 @@
           .then(() => {
             if (activeTab === 'pinyin') PlatformUI?.renderPinyinPanel?.();
           })
-          .catch(() => {});
+          .catch(() => {
+            const rootEl = $('pinyin-lab-root');
+            if (activeTab === 'pinyin' && rootEl && !globalThis.HSK_PINYIN_DATA) {
+              rootEl.innerHTML = '<div class="card"><p class="muted-meta">Không thể tải dữ liệu Pinyin (mất kết nối máy chủ hoặc chưa lưu ngoại tuyến).</p><button type="button" class="btn btn-outline btn-sm" style="margin-top:0.5rem;" onclick="location.reload()">Thử tải lại</button></div>';
+            }
+          });
       }
     } else if (resolvedPanel === 'library') {
       PlatformUI?.renderKnowledgeLibraryPanel?.();
@@ -2796,7 +2802,12 @@
           .then(() => {
             if (activeTab === 'library') PlatformUI?.renderKnowledgeLibraryPanel?.();
           })
-          .catch(() => {});
+          .catch(() => {
+            const rootEl = $('library-root');
+            if (activeTab === 'library' && rootEl && !globalThis.HSK_KNOWLEDGE_DATA) {
+              rootEl.innerHTML = '<div class="card"><p class="muted-meta">Không thể tải Thư viện Kiến thức (mất kết nối máy chủ hoặc chưa lưu ngoại tuyến).</p><button type="button" class="btn btn-outline btn-sm" style="margin-top:0.5rem;" onclick="location.reload()">Thử tải lại</button></div>';
+            }
+          });
       }
     } else if (
       resolvedPanel === 'dashboard' ||

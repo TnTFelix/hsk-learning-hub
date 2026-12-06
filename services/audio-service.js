@@ -114,6 +114,7 @@
 
   function createSpeechController(options = {}) {
     const getProxyUrl = typeof options.getProxyUrl === 'function' ? options.getProxyUrl : () => '';
+    const preferExpressiveProxy = Boolean(options.preferExpressiveProxy);
     const onError = typeof options.onError === 'function' ? options.onError : () => {};
     const env = options.env || {};
 
@@ -334,9 +335,27 @@
       try {
         const voices = winObj.speechSynthesis.getVoices ? winObj.speechSynthesis.getVoices() : [];
         const zhVoice = pickBestZhVoice(voices);
+        const hasExpressiveLocalVoice = Boolean(
+          zhVoice && /natural|neural|online|xiaoxiao|xiaoyi|yunxi|yunjian/i.test(String(zhVoice.name || ''))
+        );
+        const proxyUrl = String(getProxyUrl() || '').trim();
+        const canUseAudioProxy = Boolean(proxyUrl && getAudioCtor());
 
-        if (inAppWebView && !zhVoice) {
-          playAudioTtsFallback(clean, rate, opts);
+        // Prefer expressive cloud TTS (/tts -> Gemini 3.8 TTS) when browser voices are loaded and only robotic local voices exist
+        if (
+          (inAppWebView && !zhVoice) ||
+          (preferExpressiveProxy && canUseAudioProxy && voices.length > 0 && !hasExpressiveLocalVoice && !opts._skipProxy)
+        ) {
+          playAudioTtsFallback(clean, rate, {
+            ...opts,
+            onError: (err) => {
+              if (zhVoice && hasSpeech) {
+                speakChinese(clean, rate, { ...opts, _skipProxy: true, _keepSequence: true });
+                return;
+              }
+              if (typeof opts.onError === 'function') opts.onError(err);
+            },
+          });
           return;
         }
 

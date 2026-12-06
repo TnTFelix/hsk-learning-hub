@@ -565,12 +565,123 @@ export default {
       const text = String(url.searchParams.get('text') || '').trim();
       const rawLang = String(url.searchParams.get('lang') || 'zh-CN').trim();
       const lang = /^[a-zA-Z-]{2,10}$/.test(rawLang) ? rawLang : 'zh-CN';
+      const rawVoice = String(url.searchParams.get('voice') || 'Kore').trim();
+      const voice = /^[a-zA-Z0-9_-]{2,40}$/.test(rawVoice) ? rawVoice : 'Kore';
       if (!text || text.length > 200) {
         return jsonResponse(
           { ok: false, error: { message: 'Tham số text phải từ 1 đến 200 ký tự.' } },
           400,
           corsHeaders
         );
+      }
+
+      // Check Cloudflare edge cache first to save quota & reduce latency
+      const edgeCache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+      const cacheKeyUrl = new URL(request.url);
+      cacheKeyUrl.searchParams.set('v', 'gemini-tts-1');
+      const cacheReq = new Request(cacheKeyUrl.toString(), { method: 'GET' });
+      if (edgeCache) {
+        try {
+          const cachedRes = await edgeCache.match(cacheReq);
+          if (cachedRes) {
+            const cloned = new Response(cachedRes.body, cachedRes);
+            Object.entries(corsHeaders).forEach(([k, v]) => cloned.headers.set(k, v));
+            return cloned;
+          }
+        } catch (_) {}
+      }
+
+      const geminiKey = String(env?.GEMINI_API_KEY || '').trim();
+      if (geminiKey) {
+        const ttsModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+        const speechStyle =
+          text.length <= 4
+            ? 'Speak clearly with standard Mandarin Chinese pronunciation, accurate tones, warm and natural.'
+            : 'Speak in warm, expressive, natural conversational Mandarin Chinese with clear phrasing and accurate tones.';
+        for (let mIdx = 0; mIdx < ttsModels.length; mIdx += 1) {
+          try {
+            const gRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+              method: 'POST',
+              headers: {
+                'x-goog-api-key': geminiKey,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                model: ttsModels[mIdx],
+                input: [
+                  {
+                    type: 'user_input',
+                    content: [
+                      {
+                        type: 'text',
+                        text,
+                        annotations: [
+                          {
+                            type: 'speech_metadata',
+                            style: speechStyle,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+                response_format: { type: 'audio' },
+                generation_config: {
+                  speech_config: [{ voice }],
+                },
+              }),
+            });
+            if (!gRes.ok) continue;
+            const gData = await gRes.json();
+            let audioB64 = '';
+            let audioMime = 'audio/wav';
+            const steps = Array.isArray(gData?.steps) ? gData.steps : [];
+            for (let s = steps.length - 1; s >= 0; s -= 1) {
+              const step = steps[s];
+              if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue;
+              for (let c = step.content.length - 1; c >= 0; c -= 1) {
+                const blk = step.content[c];
+                if (blk?.type === 'audio' && blk?.data) {
+                  audioB64 = blk.data;
+                  if (blk.mime_type) audioMime = blk.mime_type;
+                  break;
+                }
+              }
+              if (audioB64) break;
+            }
+            if (!audioB64 && Array.isArray(gData?.outputs)) {
+              for (let o = gData.outputs.length - 1; o >= 0; o -= 1) {
+                const out = gData.outputs[o];
+                if (out?.type === 'audio' && out?.data) {
+                  audioB64 = out.data;
+                  if (out.mime_type) audioMime = out.mime_type;
+                  break;
+                }
+              }
+            }
+            if (!audioB64) continue;
+
+            const binStr = atob(audioB64);
+            const bytes = new Uint8Array(binStr.length);
+            for (let b = 0; b < binStr.length; b += 1) {
+              bytes[b] = binStr.charCodeAt(b);
+            }
+            const resHeaders = {
+              'Content-Type': audioMime,
+              'Cache-Control': 'public, max-age=86400',
+              'Cross-Origin-Resource-Policy': 'cross-origin',
+              'X-TTS-Provider': ttsModels[mIdx],
+              ...corsHeaders,
+            };
+            const outRes = new Response(bytes, { status: 200, headers: resHeaders });
+            if (edgeCache) {
+              try {
+                await edgeCache.put(cacheReq, outRes.clone());
+              } catch (_) {}
+            }
+            return outRes;
+          } catch (_) {}
+        }
       }
 
       const upstreamCandidates = [
@@ -601,6 +712,7 @@ export default {
               'Content-Type': 'audio/mpeg',
               'Cache-Control': 'public, max-age=86400',
               'Cross-Origin-Resource-Policy': 'cross-origin',
+              'X-TTS-Provider': 'legacy-tts',
               ...corsHeaders,
             },
           });
