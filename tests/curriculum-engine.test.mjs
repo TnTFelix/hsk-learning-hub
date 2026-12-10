@@ -91,4 +91,133 @@ describe('Curriculum & Placement Engine (core/curriculum-engine.js)', () => {
     assert.equal(u0Updated.masteredVocabCount, Math.min(5, u0Updated.vocab.length));
     assert.ok(u0Updated.progressPct > 0);
   });
+
+  it('builds 7-lesson Units including vocab quiz and 4 skills (listening, reading, writing, speaking)', () => {
+    const path = Curriculum.buildLearningPath(1, HSK_DEFAULT_DATA[1], {
+      completedLessons: { 'u-hsk1-1-practice': { completedAt: Date.now(), score: 1, total: 1 } },
+    });
+    const u0 = path.units[0];
+    assert.equal(u0.lessons.length, 7);
+    assert.deepEqual(
+      u0.lessons.map((l) => l.type),
+      ['vocab', 'listening', 'reading', 'writing', 'speaking', 'grammar', 'quiz']
+    );
+    // Backward compatibility with legacy -practice lesson completion
+    assert.equal(u0.lessons[1].done, true);
+  });
+
+  it('builds deterministic 4-option Unit skill packs across HSK 1-6', () => {
+    for (const lvl of [1, 2, 3, 4, 5, 6]) {
+      const data = HSK_DEFAULT_DATA[lvl];
+      const path = Curriculum.buildLearningPath(lvl, data, {});
+      const pack = Curriculum.buildUnitSkillPack(path.units[0], data);
+
+      assert.ok(pack.vocabQuiz.length >= 1);
+      assert.ok(pack.listening.length >= 1);
+      assert.ok(pack.reading.length >= 1);
+      assert.ok(pack.writing.length >= 1);
+      assert.ok(pack.speaking.length >= 1);
+
+      for (const q of [...pack.vocabQuiz, ...pack.listening, ...pack.reading]) {
+        assert.equal(q.options.length, 4);
+        assert.ok(q.answerIndex >= 0 && q.answerIndex <= 3);
+      }
+
+      assert.ok(pack.writing.some((w) => w.subType === 'pinyin_type' && w.syllableCount >= 1));
+      const reorderItem = pack.writing.find((w) => w.subType === 'reorder');
+      if (reorderItem) {
+        assert.ok(Array.isArray(reorderItem.wordItems));
+        assert.equal(reorderItem.wordItems.length, reorderItem.words.length);
+        assert.ok(reorderItem.wordItems.some((wi) => Boolean(wi.pinyin)));
+      }
+      assert.ok(pack.speaking.every((s) => Boolean(s.targetHanzi)));
+    }
+  });
+
+  it('normalizes and matches Pinyin accurately (plain, tone marks, tone numbers, ü/v, apostrophes)', () => {
+    assert.equal(Curriculum.normalizePinyin("nǚ'ér"), 'nver');
+    assert.equal(Curriculum.normalizePinyin('lǜchá', { keepTones: true }), 'lv4 cha2');
+    assert.equal(Curriculum.normalizePinyin('lv4cha2', { keepTones: true }), 'lv4 cha2');
+    assert.equal(Curriculum.normalizePinyin('xie4xie5', { keepTones: true }), 'xie4 xie5');
+
+    assert.equal(Curriculum.isPinyinMatch('nihao', 'nǐ hǎo'), true);
+    assert.equal(Curriculum.isPinyinMatch('ni hao', 'nǐ hǎo'), true);
+    assert.equal(Curriculum.isPinyinMatch('lvcha', 'lǜchá'), true);
+    assert.equal(Curriculum.isPinyinMatch('lucha', 'lǜchá'), false);
+    assert.equal(Curriculum.isPinyinMatch('nver', "nǚ'ér"), true);
+    assert.equal(Curriculum.isPinyinMatch('huan', 'hái / huán'), true);
+    assert.equal(Curriculum.isPinyinMatch('hai', 'hái / huán'), true);
+
+    assert.equal(Curriculum.isPinyinMatch('mai3', 'mǎi', { strictTone: true }), true);
+    assert.equal(Curriculum.isPinyinMatch('mai4', 'mǎi', { strictTone: true }), false);
+
+    assert.ok(Curriculum.buildPinyinHint('nǐ hǎo').includes('·'));
+  });
+
+  it('evaluates speaking transcript similarity and identifies weak characters with Pinyin', () => {
+    const good = Curriculum.evaluateSpeakingSimilarity('我是越南学生', '我是越南学生。', 'Wǒ shì Yuènán xuésheng.');
+    assert.equal(good.passed, true);
+    assert.equal(good.scorePct, 100);
+    assert.equal(good.weakChars.length, 0);
+
+    const partial = Curriculum.evaluateSpeakingSimilarity('我是学生', '我是越南学生', 'Wǒ shì Yuènán xuésheng');
+    assert.equal(partial.passed, true);
+    assert.equal(partial.matchedChars, 4);
+    assert.deepEqual(
+      partial.weakChars.map((w) => w.char),
+      ['越', '南']
+    );
+    assert.deepEqual(
+      partial.weakChars.map((w) => w.pinyin),
+      ['Yuè', 'nán']
+    );
+
+    const low = Curriculum.evaluateSpeakingSimilarity('我学生', '我是越南学生', 'Wǒ shì Yuènán xuésheng');
+    assert.equal(low.passed, false);
+    assert.equal(low.scorePct, 50);
+  });
+
+  it('evaluates grammar practice sentences and explains structural or classic HSK mistakes', () => {
+    const shiGrammar = {
+      id: 'hsk1-g01',
+      title: 'Câu chữ 是',
+      pattern: 'Chủ ngữ + 是 + Danh từ',
+      example: '我是大学生。',
+    };
+    assert.equal(Curriculum.evaluateGrammarSentence('他是我的老师。', shiGrammar).passed, true);
+    const missingShi = Curriculum.evaluateGrammarSentence('我大学生。', shiGrammar);
+    assert.equal(missingShi.passed, false);
+    assert.ok(missingShi.missingMarkers.includes('是'));
+
+    const biGrammar = {
+      id: 'hsk2-g01',
+      title: 'So sánh với 比',
+      pattern: 'A + 比 + B + Tính từ',
+      example: '今天比昨天冷。',
+    };
+    const badBi = Curriculum.evaluateGrammarSentence('今天比昨天很冷。', biGrammar);
+    assert.equal(badBi.passed, false);
+    assert.ok(badBi.issues.some((s) => s.includes('很')));
+
+    const becauseGrammar = {
+      id: 'hsk2-g04',
+      title: 'Vì... nên...',
+      pattern: '因为 + Nguyên nhân, 所以 + Kết quả',
+      example: '因为下雨，所以我不去。',
+    };
+    assert.equal(Curriculum.evaluateGrammarSentence('因为太忙，所以我没去。', becauseGrammar).passed, true);
+    const reversedOrder = Curriculum.evaluateGrammarSentence('所以我没去，因为太忙。', becauseGrammar);
+    assert.equal(reversedOrder.passed, false);
+    assert.ok(reversedOrder.issues.some((s) => s.includes('Thứ tự')));
+
+    const maGrammar = {
+      id: 'hsk1-g03',
+      title: 'Câu hỏi với 吗',
+      pattern: 'Câu trần thuật + 吗？',
+      example: '你是中国人吗？',
+    };
+    const badMa = Curriculum.evaluateGrammarSentence('你叫什么名字吗？', maGrammar);
+    assert.equal(badMa.passed, false);
+    assert.ok(badMa.issues.some((s) => s.includes('什么')));
+  });
 });

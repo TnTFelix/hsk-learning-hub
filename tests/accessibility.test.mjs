@@ -66,7 +66,7 @@ describe('R6 Motion System, Accessibility & SW Shell Audit', () => {
     assert.match(appJs, /function setupModalFocusTrap\(/);
 
     const swMatch = swJs.match(/CACHE_NAME\s*=\s*'([^']+)'/);
-    assert.equal(swMatch && swMatch[1], 'hsk-hub-shell-v20');
+    assert.equal(swMatch && swMatch[1], 'hsk-hub-shell-v22');
     const coreMatch = swJs.match(/CORE_ASSETS\s*=\s*\[([\s\S]*?)\]/);
     const coreItems = coreMatch ? coreMatch[1].match(/'[^']+'/g) || [] : [];
     assert.ok(coreItems.length > 0 && coreItems.length < 20);

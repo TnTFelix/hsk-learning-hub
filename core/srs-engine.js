@@ -15,8 +15,16 @@
   'use strict';
 
   const DAY_MS = 86400000;
+  const MAX_SRS_INTERVAL_DAYS = 365;
+  const DEFAULT_DAILY_NEW_CARDS = 15;
   const SRS_FACETS = ['meaning', 'reading', 'listening', 'usage'];
   const MISTAKE_CATEGORIES = ['vocab', 'grammar', 'listening', 'reading', 'writing', 'confusable'];
+
+  function startOfLocalDay(ts = Date.now()) {
+    const d = new Date(Number(ts) || Date.now());
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
 
   function resolveLegacyIdMap(legacyIdMap) {
     if (legacyIdMap && typeof legacyIdMap === 'object') return legacyIdMap;
@@ -39,6 +47,7 @@
       targetLevel: 3,
       dailyGoalMinutes: 20,
       dailyGoalCards: 20,
+      dailyNewCardsLimit: DEFAULT_DAILY_NEW_CARDS,
       weeklyGoalDays: 5,
       learningFocus: 'balanced',
       ageGroup: 'beginner',
@@ -93,6 +102,10 @@
         : base.targetLevel,
       dailyGoalMinutes: Math.min(180, Math.max(5, Number(raw.dailyGoalMinutes) || base.dailyGoalMinutes)),
       dailyGoalCards: Math.min(200, Math.max(5, Number(raw.dailyGoalCards) || base.dailyGoalCards)),
+      dailyNewCardsLimit: Math.min(
+        50,
+        Math.max(5, Number(raw.dailyNewCardsLimit) || base.dailyNewCardsLimit)
+      ),
       weeklyGoalDays: Math.min(7, Math.max(1, Number(raw.weeklyGoalDays) || base.weeklyGoalDays)),
       learningFocus: ['balanced', 'vocab', 'listening', 'reading', 'writing', 'exam'].includes(
         raw.learningFocus
@@ -688,11 +701,165 @@
     return clean;
   }
 
+  function buildCloudSyncDeltaPayload(srcState, sinceTs = 0, legacyIdMap) {
+    const clean = normalizeStateObject(JSON.parse(JSON.stringify(srcState || {})), legacyIdMap);
+    delete clean.srsFormat;
+    const minTs = Math.max(0, Number(sinceTs) || 0);
+    const deltaSrs = {};
+    Object.entries(clean.srs || {}).forEach(([id, rec]) => {
+      if (!rec || typeof rec !== 'object') return;
+      const ratedTs = Number(rec.lastRated) || 0;
+      if (minTs <= 0 || ratedTs >= minTs) {
+        deltaSrs[id] = rec;
+      }
+    });
+
+    const compactSrs = packCompactSrsMap(deltaSrs);
+    return {
+      schema: 'delta-v1',
+      sinceTs: minTs,
+      updatedAt: Number(clean.updatedAt) || Date.now(),
+      srsFormat: 'compact-v1',
+      srs: compactSrs,
+      meta: {
+        activeLevel: clean.activeLevel,
+        activeTopic: clean.activeTopic,
+        hidePinyin: clean.hidePinyin,
+        hideMeaning: clean.hideMeaning,
+        streak: clean.streak,
+        profile: clean.profile,
+        placementHistory: clean.placementHistory,
+        masteredGrammar: clean.masteredGrammar,
+        completedLessons: clean.completedLessons,
+        studyLog: clean.studyLog,
+        mockScores: clean.mockScores,
+        mistakes: Array.isArray(clean.mistakes) ? clean.mistakes.slice(0, 100) : [],
+        deletedMistakeIds: clean.deletedMistakeIds,
+        writingHistory: clean.writingHistory,
+        readingHistory: clean.readingHistory,
+        libraryBookmarks: clean.libraryBookmarks,
+        libraryRead: clean.libraryRead,
+        contract: clean.contract,
+        journals: Array.isArray(clean.journals) ? clean.journals.slice(0, 30) : [],
+        customContent: clean.customContent,
+        notifications: clean.notifications,
+      },
+    };
+  }
+
+  function chunkCloudSyncDeltaPayloads(srcState, sinceTs = 0, legacyIdMap, maxBytes = 180000) {
+    const baseDelta = buildCloudSyncDeltaPayload(srcState, sinceTs, legacyIdMap);
+    const cap = Math.max(32000, Number(maxBytes) || 180000);
+    const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+    const byteLen = (obj) => {
+      const str = JSON.stringify(obj);
+      return encoder ? encoder.encode(str).byteLength : str.length * 2;
+    };
+
+    if (byteLen(baseDelta) <= cap) {
+      return [baseDelta];
+    }
+
+    // Strip heavy optional sub-fields in meta only if meta alone exceeds 60% of cap
+    const safeMeta = { ...baseDelta.meta };
+    if (byteLen({ meta: safeMeta }) > cap * 0.6 && Array.isArray(safeMeta.mistakes)) {
+      safeMeta.mistakes = safeMeta.mistakes.slice(0, 40);
+    }
+    if (byteLen({ meta: safeMeta }) > cap * 0.6 && safeMeta.customContent) {
+      Object.keys(safeMeta.customContent).forEach((k) => {
+        if (safeMeta.customContent[k]?.news) {
+          safeMeta.customContent[k] = {
+            ...safeMeta.customContent[k],
+            news: safeMeta.customContent[k].news.slice(-3),
+          };
+        }
+      });
+    }
+
+    const entries = Object.entries(baseDelta.srs || {});
+    if (!entries.length) {
+      return [{ ...baseDelta, meta: safeMeta }];
+    }
+
+    const chunks = [];
+    let currentMap = {};
+    const flushChunk = (includeMeta) => {
+      const payload = {
+        schema: 'delta-v1',
+        sinceTs: baseDelta.sinceTs,
+        updatedAt: baseDelta.updatedAt,
+        srsFormat: 'compact-v1',
+        srs: currentMap,
+        ...(includeMeta ? { meta: safeMeta } : {}),
+      };
+      chunks.push(payload);
+      currentMap = {};
+    };
+
+    // Reserve meta headroom on the final chunk by leaving space inside cap
+    const metaReserve = byteLen({ meta: safeMeta }) + 128;
+    const srsOnlyCap = Math.max(16000, cap - 512);
+
+    for (let i = 0; i < entries.length; i += 1) {
+      const [id, rec] = entries[i];
+      currentMap[id] = rec;
+      const isBatchCheck = i % 50 === 0 || i === entries.length - 1;
+      if (isBatchCheck && byteLen({ schema: 'delta-v1', srsFormat: 'compact-v1', srs: currentMap }) > srsOnlyCap) {
+        delete currentMap[id];
+        if (Object.keys(currentMap).length > 0) {
+          flushChunk(false);
+        }
+        currentMap[id] = rec;
+      }
+    }
+
+    const finalWithMeta = {
+      schema: 'delta-v1',
+      sinceTs: baseDelta.sinceTs,
+      updatedAt: baseDelta.updatedAt,
+      srsFormat: 'compact-v1',
+      srs: currentMap,
+      meta: safeMeta,
+    };
+    if (byteLen(finalWithMeta) <= cap || Object.keys(currentMap).length === 0) {
+      chunks.push(finalWithMeta);
+    } else if (metaReserve < cap) {
+      flushChunk(false);
+      chunks.push({
+        schema: 'delta-v1',
+        sinceTs: baseDelta.sinceTs,
+        updatedAt: baseDelta.updatedAt,
+        srsFormat: 'compact-v1',
+        srs: {},
+        meta: safeMeta,
+      });
+    } else {
+      flushChunk(false);
+      chunks.push({
+        schema: 'delta-v1',
+        sinceTs: baseDelta.sinceTs,
+        updatedAt: baseDelta.updatedAt,
+        srsFormat: 'compact-v1',
+        srs: {},
+        meta: {
+          activeLevel: safeMeta.activeLevel,
+          profile: safeMeta.profile,
+          streak: safeMeta.streak,
+          masteredGrammar: safeMeta.masteredGrammar,
+          completedLessons: safeMeta.completedLessons,
+          studyLog: safeMeta.studyLog,
+        },
+      });
+    }
+
+    return chunks;
+  }
+
   function computeSrsRating(prevRec, rating, nowMs = Date.now(), facet = 'meaning') {
     const safeFacet = SRS_FACETS.includes(facet) ? facet : 'meaning';
     const prevInterval = prevRec ? Number(prevRec.intervalDays) || 0 : 0;
     const prevLapses = prevRec ? Number(prevRec.lapses) || 0 : 0;
-    const prevEase = prevRec ? Number(prevRec.easeFactor) || 2.5 : 2.5;
+    const prevEase = prevRec ? Math.max(1.3, Math.min(2.8, Number(prevRec.easeFactor) || 2.5)) : 2.5;
     const prevReviews = prevRec ? Number(prevRec.reviewsCount) || 0 : 0;
     const prevFacets =
       prevRec && prevRec.facets && typeof prevRec.facets === 'object' ? { ...prevRec.facets } : {};
@@ -702,23 +869,31 @@
     let lapses = prevLapses;
     let easeFactor = prevEase;
     let stage = 'reviewing';
+    let nextReview = nowMs;
 
     if (rating === 'forgot') {
       level = 'forgot';
-      intervalDays = 0.007; // ~10 minutes
+      intervalDays = 0.007; // ~10 minutes intra-session relearning
       lapses = prevLapses + 1;
       easeFactor = Math.max(1.3, Number((prevEase - 0.2).toFixed(2)));
       stage = 'hard';
+      nextReview = nowMs + intervalDays * DAY_MS;
     } else if (rating === 'vague') {
       level = 'vague';
-      intervalDays = prevInterval >= 1 ? Math.max(1, Math.round(prevInterval * 1.5)) : 1;
-      easeFactor = Math.max(1.3, Number((prevEase - 0.05).toFixed(2)));
+      easeFactor = Math.max(1.3, Number((prevEase - 0.15).toFixed(2)));
+      intervalDays =
+        prevInterval >= 2 ? Math.max(1, Math.min(prevInterval - 1, Math.round(prevInterval * 0.6))) : 1;
       stage = 'learning';
+      nextReview = startOfLocalDay(nowMs) + intervalDays * DAY_MS;
     } else {
       level = 'mastered';
-      intervalDays = prevInterval >= 1 ? Math.max(3, Math.round(prevInterval * 2.5)) : 3;
+      intervalDays =
+        prevInterval >= 1
+          ? Math.min(MAX_SRS_INTERVAL_DAYS, Math.max(prevInterval + 1, Math.round(prevInterval * prevEase)))
+          : 3;
       easeFactor = Math.min(2.8, Number((prevEase + 0.1).toFixed(2)));
       stage = intervalDays >= 7 ? 'mastered' : 'reviewing';
+      nextReview = startOfLocalDay(nowMs) + intervalDays * DAY_MS;
     }
 
     prevFacets[safeFacet] = {
@@ -730,7 +905,7 @@
     return {
       level,
       intervalDays,
-      nextReview: nowMs + intervalDays * DAY_MS,
+      nextReview,
       lapses,
       lastRated: nowMs,
       easeFactor,
@@ -738,6 +913,86 @@
       stage,
       lastFacet: safeFacet,
       facets: prevFacets,
+    };
+  }
+
+  function buildSrsQueue(vocabList, srsMap = {}, opts = {}) {
+    const list = Array.isArray(vocabList) ? vocabList : [];
+    const map = srsMap && typeof srsMap === 'object' ? srsMap : {};
+    const mode = String(opts.mode || 'due');
+    const nowMs = Number(opts.nowMs) || Date.now();
+    const dailyNewLimit = Math.max(1, Number(opts.dailyNewLimit) || DEFAULT_DAILY_NEW_CARDS);
+    const relearnIds = Array.isArray(opts.sessionRelearnIds) ? opts.sessionRelearnIds : [];
+    const relearnSet = new Set(relearnIds);
+    const todayKey = formatDateKey(nowMs);
+
+    let dueReviewCount = 0;
+    let newAvailableCount = 0;
+    let newStudiedToday = 0;
+    const dueReviews = [];
+    const unseenNew = [];
+    const byId = new Map();
+
+    list.forEach((v) => {
+      if (!v || !v.id) return;
+      byId.set(v.id, v);
+      const rec = map[v.id];
+      if (!rec) {
+        newAvailableCount += 1;
+        unseenNew.push(v);
+        return;
+      }
+      if ((Number(rec.reviewsCount) || 1) === 1 && rec.lastRated && formatDateKey(rec.lastRated) === todayKey) {
+        newStudiedToday += 1;
+      }
+      const isDue = rec.level === 'forgot' || (Number(rec.nextReview) || 0) <= nowMs;
+      if (isDue || relearnSet.has(v.id)) {
+        dueReviewCount += 1;
+        if (!relearnSet.has(v.id)) {
+          dueReviews.push(v);
+        }
+      }
+    });
+
+    dueReviews.sort((a, b) => (Number(map[a.id]?.nextReview) || 0) - (Number(map[b.id]?.nextReview) || 0));
+    const sessionRelearnItems = relearnIds.map((id) => byId.get(id)).filter(Boolean);
+    const newQuotaRemaining = Math.min(newAvailableCount, Math.max(0, dailyNewLimit - newStudiedToday));
+
+    let items = [];
+    if (mode === 'due') {
+      items = [...dueReviews, ...sessionRelearnItems];
+    } else if (mode === 'new') {
+      const cappedNew = unseenNew.slice(0, newQuotaRemaining);
+      const seenNewSet = new Set(cappedNew.map((v) => v.id));
+      items = [...cappedNew, ...sessionRelearnItems.filter((v) => !seenNewSet.has(v.id))];
+    } else if (mode === 'hard') {
+      items = list.filter((v) => {
+        const rec = map[v.id];
+        return Boolean(
+          rec &&
+            (rec.level === 'forgot' ||
+              rec.level === 'vague' ||
+              (Number(rec.lapses) || 0) > 0 && (Number(rec.easeFactor) || 2.5) <= 1.9)
+        );
+      });
+    } else if (mode === 'mastered') {
+      items = list.filter((v) => {
+        const rec = map[v.id];
+        return Boolean(rec && rec.level === 'mastered');
+      });
+    } else if (mode === 'custom') {
+      items = list.filter((v) => Boolean(v.isCustom));
+    } else {
+      items = [...list];
+    }
+
+    return {
+      items,
+      dueReviewCount,
+      newAvailableCount,
+      newStudiedToday,
+      newQuotaRemaining,
+      dailyNewLimit,
     };
   }
 
@@ -775,13 +1030,20 @@
     const vocabList = Array.isArray(levelData?.vocab) ? levelData.vocab : [];
     const srsMap = st.srs || {};
 
-    let dueCount = 0;
     let masteredCount = 0;
     vocabList.forEach((v) => {
       const rec = srsMap[v.id];
       if (rec && rec.level === 'mastered') masteredCount += 1;
-      if (!rec || (Number(rec.nextReview) || 0) <= nowMs) dueCount += 1;
     });
+    const queueSummary = buildSrsQueue(vocabList, srsMap, {
+      mode: 'due',
+      nowMs,
+      dailyNewLimit: profile.dailyNewCardsLimit || DEFAULT_DAILY_NEW_CARDS,
+    });
+    const dueReviewCount = queueSummary.dueReviewCount;
+    const newAvailableCount = queueSummary.newAvailableCount;
+    const newQuotaRemaining = queueSummary.newQuotaRemaining;
+    const dueCount = dueReviewCount + newQuotaRemaining;
 
     // Weekly active days in the last 7 days
     let activeDays7d = 0;
@@ -837,6 +1099,10 @@
       cardsPct,
       minutesPct,
       dueCount,
+      dueReviewCount,
+      newAvailableCount,
+      newQuotaRemaining,
+      dailyNewLimit: queueSummary.dailyNewLimit,
       masteredCount,
       totalVocab: vocabList.length,
       weeklyGoalDays: profile.weeklyGoalDays || 5,
@@ -1095,8 +1361,11 @@
 
   return {
     DAY_MS,
+    MAX_SRS_INTERVAL_DAYS,
+    DEFAULT_DAILY_NEW_CARDS,
     SRS_FACETS,
     MISTAKE_CATEGORIES,
+    startOfLocalDay,
     formatDateKey,
     getDefaultProfile,
     getDefaultState,
@@ -1108,7 +1377,10 @@
     mergeCustomArrays,
     mergeLearningStates,
     prepareCloudSyncPayload,
+    buildCloudSyncDeltaPayload,
+    chunkCloudSyncDeltaPayloads,
     computeSrsRating,
+    buildSrsQueue,
     recordStudyLogEntry,
     computeDailyPlan,
     computeSkillAnalytics,

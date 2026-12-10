@@ -17,14 +17,19 @@
   const IDB_NAME = 'hsk_hub_packs_v1';
   const IDB_VERSION = 1;
   const IDB_STORE = 'packs';
+  const USER_IDB_NAME = 'hsk_hub_userdata_v1';
+  const USER_IDB_VERSION = 1;
+  const USER_IDB_STORE = 'kv';
   const AUDIO_CACHE_NAME = 'hsk-audio-v1';
   const STROKES_CACHE_NAME = 'hsk-hanzi-strokes-v1';
   const PENDING_SYNC_KEY = 'hsk_hub_pending_sync_v1';
   const MAX_PENDING_ITEMS = 50;
 
   const memoryPackStore = new Map();
+  const memoryUserStore = new Map();
   const inflightMap = new Map();
   let dbPromise = null;
+  let userDbPromise = null;
   let memoryPendingQueue = [];
 
   function resolveFetch(fetchFn) {
@@ -101,6 +106,90 @@
         tx.onerror = () => resolve(record);
       } catch (_) {
         resolve(record);
+      }
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // IndexedDB User KV Store (user progress state, imported exams & exam drafts)
+  // --------------------------------------------------------------------------
+  function openUserDb() {
+    if (userDbPromise) return userDbPromise;
+    const idb = root && root.indexedDB;
+    if (!idb || typeof idb.open !== 'function') {
+      userDbPromise = Promise.resolve(null);
+      return userDbPromise;
+    }
+    userDbPromise = new Promise((resolve) => {
+      try {
+        const req = idb.open(USER_IDB_NAME, USER_IDB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(USER_IDB_STORE)) {
+            db.createObjectStore(USER_IDB_STORE, { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    return userDbPromise;
+  }
+
+  async function idbUserGet(key) {
+    const k = String(key || '').trim();
+    if (!k) return null;
+    const db = await openUserDb();
+    if (!db) return memoryUserStore.has(k) ? memoryUserStore.get(k) : null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(USER_IDB_STORE, 'readonly');
+        const req = tx.objectStore(USER_IDB_STORE).get(k);
+        req.onsuccess = () => {
+          const rec = req.result;
+          resolve(rec && 'value' in rec ? rec.value : memoryUserStore.has(k) ? memoryUserStore.get(k) : null);
+        };
+        req.onerror = () => resolve(memoryUserStore.has(k) ? memoryUserStore.get(k) : null);
+      } catch (_) {
+        resolve(memoryUserStore.has(k) ? memoryUserStore.get(k) : null);
+      }
+    });
+  }
+
+  async function idbUserSet(key, value) {
+    const k = String(key || '').trim();
+    if (!k) return false;
+    memoryUserStore.set(k, value);
+    const db = await openUserDb();
+    if (!db) return true;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(USER_IDB_STORE, 'readwrite');
+        tx.objectStore(USER_IDB_STORE).put({ key: k, value, updatedAt: Date.now() });
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }
+
+  async function idbUserDelete(key) {
+    const k = String(key || '').trim();
+    if (!k) return false;
+    memoryUserStore.delete(k);
+    const db = await openUserDb();
+    if (!db) return true;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(USER_IDB_STORE, 'readwrite');
+        tx.objectStore(USER_IDB_STORE).delete(k);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
       }
     });
   }
@@ -549,16 +638,22 @@
 
   function resetMemoryCachesForTest() {
     memoryPackStore.clear();
+    memoryUserStore.clear();
     inflightMap.clear();
     memoryPendingQueue = [];
     dbPromise = null;
+    userDbPromise = null;
   }
 
   return {
     IDB_NAME,
+    USER_IDB_NAME,
     AUDIO_CACHE_NAME,
     STROKES_CACHE_NAME,
     PENDING_SYNC_KEY,
+    idbUserGet,
+    idbUserSet,
+    idbUserDelete,
     hasLegacySrsKeys,
     getMeta,
     loadMeta,

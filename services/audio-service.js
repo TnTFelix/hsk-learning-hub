@@ -717,7 +717,14 @@
         const hasAudioCtor = Boolean(getAudioCtor());
         const allSandhiStatic =
           hasAudioCtor &&
-          syllables.every((s) => Boolean(s && (s.sandhiAudioFile || s.audioFile)));
+          syllables.length > 0 &&
+          syllables.every((s) => {
+            if (!s) return false;
+            const needsSandhiFile = Boolean(
+              s.changed || (s.sandhiPinyin && s.basePinyin && s.sandhiPinyin !== s.basePinyin)
+            );
+            return needsSandhiFile ? Boolean(s.sandhiAudioFile) : Boolean(s.sandhiAudioFile || s.audioFile);
+          });
 
         if (allSandhiStatic) {
           const smoothRate = Math.max(0.92, rate);

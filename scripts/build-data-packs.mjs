@@ -21,6 +21,14 @@ const { buildHsk3Pack } = require(path.join(DATA_DIR, 'sources', 'hsk3-builder.c
 const { buildHsk4Pack } = require(path.join(DATA_DIR, 'sources', 'hsk4-builder.cjs'));
 const { buildHsk5Pack } = require(path.join(DATA_DIR, 'sources', 'hsk5-builder.cjs'));
 const { buildHsk6Pack } = require(path.join(DATA_DIR, 'sources', 'hsk6-builder.cjs'));
+const { createSegmenter } = require(path.join(DATA_DIR, 'sources', 'segmenter.cjs'));
+const { getR3MockExamsByLevel } = require(path.join(DATA_DIR, 'sources', 'mock-exams-r3-hsk123.cjs'));
+const { getR6MockExamsByLevel } = require(path.join(DATA_DIR, 'sources', 'mock-exams-r6-hsk456.cjs'));
+const { HSK30_EXAM_SPECS, getHsk30ExtraMockExamsByLevel } = require(path.join(
+  DATA_DIR,
+  'sources',
+  'mock-exams-hsk30-extra.cjs'
+));
 
 const CONTENT_VERSION = '1.2.0';
 const LEVEL_INCREMENTAL_TARGETS = {
@@ -69,12 +77,20 @@ const builtBuckets = {
   6: hsk6Bucket,
 };
 
+const packSegmenter = createSegmenter();
 let totalVocab = 0;
 let totalGrammar = 0;
 for (const lvl of [1, 2, 3, 4, 5, 6]) {
   const bucket = builtBuckets[lvl] || hskData.HSK_DEFAULT_DATA[lvl];
   if (!bucket) {
     throw new Error(`Missing dataset for HSK ${lvl}`);
+  }
+  const rExams = lvl <= 3 ? getR3MockExamsByLevel(lvl, packSegmenter).mockExams : getR6MockExamsByLevel(lvl, packSegmenter).mockExams;
+  const extraExams = getHsk30ExtraMockExamsByLevel(lvl, packSegmenter).mockExams;
+  bucket.mockExams = [...(Array.isArray(rExams) ? rExams : []), ...(Array.isArray(extraExams) ? extraExams : [])];
+  if (HSK30_EXAM_SPECS[lvl]) {
+    bucket.hsk30ExamSpec = HSK30_EXAM_SPECS[lvl];
+    bucket.examMinutes = HSK30_EXAM_SPECS[lvl].examMinutes;
   }
   const std = hskData.HSK30_STANDARDS[lvl] || {};
   const inc = LEVEL_INCREMENTAL_TARGETS[lvl] || {};
@@ -102,6 +118,7 @@ for (const lvl of [1, 2, 3, 4, 5, 6]) {
     actualGrammarCount,
     cumulativeGrammarCount: totalGrammar,
     actualMockCount: Array.isArray(bucket.mockQuestions) ? bucket.mockQuestions.length : 0,
+    actualMockExamsCount: Array.isArray(bucket.mockExams) ? bucket.mockExams.length : 0,
     actualReadingCount: Array.isArray(bucket.news) ? bucket.news.length : 0,
     coveragePct,
   };

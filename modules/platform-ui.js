@@ -20,9 +20,16 @@
   let placementAnswers = {};
   let placementResult = null;
   let activeUnitId = null;
+  let unitActiveTab = 'vocab';
+  let unitVocabView = 'quiz';
   let unitVocabExpanded = false;
   let unitQuizAnswers = {};
   let unitQuizResult = null;
+  let unitSkillState = null;
+  let unitSpeechRec = null;
+  let unitMediaRecorder = null;
+  let unitMediaStream = null;
+  let unitAudioChunks = [];
   const lastUnitProgressMap = new Map();
   let listeningIndex = 0;
   let listeningSpeed = 1.0;
@@ -542,12 +549,19 @@
             : 'unit-locked';
 
         const lessonsHtml = u.lessons
-          .map(
-            (ls) => `
-            <span class="lesson-chip ${ls.done ? 'is-done' : ''}">
+          .map((ls) => {
+            const tabKey = ls.type === 'grammar' ? 'quiz' : ls.type === 'practice' ? 'listening' : ls.type;
+            return `
+            <button
+              type="button"
+              class="lesson-chip ${ls.done ? 'is-done' : ''}"
+              data-open-unit="${esc(u.id)}"
+              data-open-unit-tab="${esc(tabKey)}"
+              title="Mở phần ${esc(ls.title)}"
+            >
               ${ls.done ? ico('check', 13) : ico('compass', 13)} ${esc(ls.title)}
-            </span>`
-          )
+            </button>`;
+          })
           .join('');
 
         return `
@@ -614,7 +628,7 @@
         <div>
           <h2 class="section-heading">Lộ trình học HSK ${lvl} theo Unit</h2>
           <p class="muted-meta">
-            Hoàn thành từ vựng, ngữ pháp và Mini-Quiz cuối mỗi Unit để mở khóa tuần tự toàn bộ cấp độ HSK ${lvl}.
+            Thực hành đủ Trắc nghiệm từ vựng 4 đáp án cùng 4 kỹ năng Listening, Reading, Writing, Speaking và Mini-Quiz để mở khóa tuần tự toàn bộ cấp độ HSK ${lvl}.
           </p>
         </div>
         <div class="path-summary-box">
@@ -629,20 +643,596 @@
     `;
   }
 
-  function openUnitModal(unitId) {
+  function createInitialUnitSkillState() {
+    return {
+      vocabQuiz: { index: 0, answers: {}, finished: false },
+      listening: { index: 0, answers: {}, showTranscript: {}, finished: false },
+      reading: { index: 0, answers: {}, finished: false },
+      writing: { index: 0, results: {}, reorderPicked: {}, typed: {}, hintShown: {}, showSentencePinyin: {}, finished: false },
+      speaking: { index: 0, results: {}, transcript: {}, recordings: {}, listeningMic: false, finished: false },
+      grammar: { inputs: {}, results: {}, aiLoading: {}, aiFeedback: {} },
+    };
+  }
+
+  function stopUnitMediaRecorder() {
+    if (unitMediaRecorder) {
+      try {
+        if (unitMediaRecorder.state && unitMediaRecorder.state !== 'inactive') {
+          unitMediaRecorder.stop();
+        }
+      } catch (_) {}
+      unitMediaRecorder = null;
+    }
+    if (unitMediaStream) {
+      try {
+        unitMediaStream.getTracks().forEach((tr) => tr.stop());
+      } catch (_) {}
+      unitMediaStream = null;
+    }
+  }
+
+  function cleanupUnitRecordings() {
+    const recs = unitSkillState?.speaking?.recordings;
+    if (!recs) return;
+    Object.values(recs).forEach((rec) => {
+      if (rec?.url) {
+        try {
+          URL.revokeObjectURL(rec.url);
+        } catch (_) {}
+      }
+    });
+    unitSkillState.speaking.recordings = {};
+  }
+
+  function stopUnitSpeechRec() {
+    if (unitSpeechRec) {
+      try {
+        unitSpeechRec.onresult = null;
+        unitSpeechRec.onerror = null;
+        unitSpeechRec.onend = null;
+        unitSpeechRec.abort?.();
+      } catch (_) {}
+      unitSpeechRec = null;
+    }
+    stopUnitMediaRecorder();
+    if (unitSkillState?.speaking) {
+      unitSkillState.speaking.listeningMic = false;
+    }
+  }
+
+  function getUnitContext() {
+    if (!bridge || !root.HSKCurriculum) return null;
+    const state = bridge.getState();
+    const levelData = bridge.getLevelData(state.activeLevel);
+    const path = root.HSKCurriculum.buildLearningPath(state.activeLevel, levelData, state);
+    const unit = path.units.find((u) => u.id === activeUnitId) || path.units[0];
+    if (!unit) return null;
+    const pack = root.HSKCurriculum.buildUnitSkillPack(unit, levelData);
+    return { state, levelData, path, unit, pack };
+  }
+
+  function completeUnitSkillLesson(unit, lessonSuffix, meta = {}) {
+    if (!bridge || !unit) return;
+    const state = bridge.getState();
+    if (!state.completedLessons || typeof state.completedLessons !== 'object') {
+      state.completedLessons = {};
+    }
+    const lessonId = `${unit.id}-${lessonSuffix}`;
+    const alreadyDone = Boolean(state.completedLessons[lessonId]);
+    state.completedLessons[lessonId] = {
+      completedAt: Date.now(),
+      score: meta.score ?? 1,
+      total: meta.total ?? 1,
+    };
+    if (!alreadyDone) {
+      bridge.recordStudyMetric({ minutes: 2, quizzes: lessonSuffix === 'vocab' ? 1 : 0 });
+    }
+    bridge.saveState();
+    bridge.renderAll();
+  }
+
+  function openUnitModal(unitId, initialTab = null) {
     const modal = $('modal-unit-lesson');
     if (!modal || !bridge || !root.HSKCurriculum) return;
+    stopUnitSpeechRec();
+    cleanupUnitRecordings();
     activeUnitId = unitId;
     unitVocabExpanded = false;
+    unitVocabView = 'quiz';
     unitQuizAnswers = {};
     unitQuizResult = null;
+    unitSkillState = createInitialUnitSkillState();
+
+    const validTabs = ['vocab', 'listening', 'reading', 'writing', 'speaking', 'quiz'];
+    if (initialTab && validTabs.includes(initialTab)) {
+      unitActiveTab = initialTab;
+    } else {
+      const ctx = getUnitContext();
+      const firstUndone = ctx?.unit?.lessons?.find((ls) => !ls.done);
+      if (firstUndone) {
+        unitActiveTab =
+          firstUndone.type === 'grammar'
+            ? 'quiz'
+            : firstUndone.type === 'practice'
+              ? 'listening'
+              : firstUndone.type;
+      } else {
+        unitActiveTab = 'vocab';
+      }
+    }
+
     renderUnitModalBody();
     modal.classList.remove('hidden');
   }
 
   function closeUnitModal() {
+    stopUnitSpeechRec();
+    cleanupUnitRecordings();
     $('modal-unit-lesson')?.classList.add('hidden');
     bridge?.stopSpeaking();
+  }
+
+  function renderUnitSkillDots(items, currentIndex, isDoneFn) {
+    return `
+      <div class="unit-quiz-dots" aria-label="Tiến độ câu hỏi">
+        ${items
+          .map((item, idx) => {
+            const statusCls = isDoneFn(item, idx);
+            const activeCls = idx === currentIndex ? 'is-current' : '';
+            return `<span class="unit-quiz-dot ${statusCls} ${activeCls}" title="Câu ${idx + 1}"></span>`;
+          })
+          .join('')}
+      </div>`;
+  }
+
+  function renderUnitMcqRunner({
+    skillKey,
+    questions,
+    nextTab,
+    nextLabel,
+    emptyText,
+    isListening = false,
+    isReading = false,
+  }) {
+    if (!unitSkillState) unitSkillState = createInitialUnitSkillState();
+    const st = unitSkillState[skillKey] || { index: 0, answers: {}, finished: false };
+    if (!Array.isArray(questions) || !questions.length) {
+      return `<p class="muted-meta">${esc(emptyText)}</p>`;
+    }
+
+    const total = questions.length;
+    if (st.finished) {
+      let score = 0;
+      questions.forEach((q) => {
+        if (st.answers[q.id] === q.answerIndex) score += 1;
+      });
+      const pct = Math.round((score / total) * 100);
+      const passed = score / total >= 0.6;
+      return `
+        <div class="placement-result-card">
+          <div class="placement-score-badge">Kết quả: ${score}/${total} (${pct}%)</div>
+          <p>${
+            passed
+              ? `${ico('award', 15)} Tuyệt vời! Bạn đã hoàn thành phần này (${pct}% >= 60%).`
+              : `${ico('target', 15)} Bạn đạt ${pct}%. Hãy đạt từ 60% trở lên để đánh dấu hoàn thành phần này nhé!`
+          }</p>
+          <div class="unit-result-actions">
+            <button type="button" class="btn btn-outline btn-sm" data-unit-retry="${esc(skillKey)}">
+              ${ico('refresh', 14)} Làm lại
+            </button>
+            ${
+              nextTab
+                ? `<button type="button" class="btn btn-primary btn-sm" data-unit-tab="${esc(nextTab)}">${esc(nextLabel)}</button>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    const idx = Math.max(0, Math.min(total - 1, Number(st.index) || 0));
+    const q = questions[idx];
+    const picked = typeof st.answers[q.id] === 'number' ? st.answers[q.id] : null;
+    const isAnswered = picked !== null;
+    const isCorrect = isAnswered && picked === q.answerIndex;
+    const showTx = isListening && Boolean(st.showTranscript?.[q.id] || isAnswered);
+
+    const dotsHtml = renderUnitSkillDots(questions, idx, (item) => {
+      const a = st.answers[item.id];
+      if (typeof a !== 'number') return '';
+      return a === item.answerIndex ? 'is-pass' : 'is-fail';
+    });
+
+    const audioHtml = q.audioText
+      ? `
+        <div class="unit-audio-bar">
+          <button type="button" class="btn ${isListening ? 'btn-primary' : 'btn-outline'} btn-xs" data-unit-speak="${esc(q.audioText)}">
+            ${ico('volume', 14)} ${isListening ? 'Nghe đoạn hội thoại (1.0x)' : 'Nghe phát âm'}
+          </button>
+          ${
+            isListening
+              ? `<button type="button" class="btn btn-outline btn-xs" data-unit-speak-slow="${esc(q.audioText)}">${ico('headphones', 14)} Nghe chậm (0.75x)</button>
+                 <button type="button" class="btn btn-ghost btn-xs" data-toggle-ul-transcript="${esc(q.id)}">${showTx ? ico('eye-off', 14) : ico('eye', 14)} ${showTx ? 'Ẩn gợi ý chữ Hán' : 'Xem gợi ý chữ Hán'}</button>`
+              : ''
+          }
+        </div>`
+      : '';
+
+    const transcriptHtml =
+      isListening && showTx
+        ? `
+          <div class="unit-listening-transcript">
+            <strong class="hanzi" lang="zh-Hans">${esc(q.transcriptHanzi || q.audioText)}</strong>
+            ${q.transcriptPinyin ? `<div class="muted-meta pinyin-toggleable">${esc(q.transcriptPinyin)}</div>` : ''}
+          </div>`
+        : '';
+
+    const readingHtml =
+      isReading && q.passageHanzi
+        ? `
+          <div class="unit-reading-passage">
+            <div class="unit-reading-hanzi hanzi" lang="zh-Hans">${esc(q.passageHanzi)}</div>
+            ${q.passagePinyin ? `<div class="muted-meta pinyin-toggleable">${esc(q.passagePinyin)}</div>` : ''}
+          </div>`
+        : '';
+
+    const optionsHtml = q.options
+      .map((opt, oIdx) => {
+        let cls = 'unit-option-btn';
+        if (isAnswered) {
+          if (oIdx === q.answerIndex) cls += ' is-correct';
+          else if (oIdx === picked) cls += ' is-wrong';
+        }
+        return `
+          <button
+            type="button"
+            class="${cls}"
+            data-unit-mcq="${esc(skillKey)}"
+            data-q-id="${esc(q.id)}"
+            data-opt-idx="${oIdx}"
+            ${isAnswered ? 'disabled' : ''}
+          >
+            <span class="unit-opt-letter">${String.fromCharCode(65 + oIdx)}</span>
+            <span class="unit-opt-text">${esc(opt)}</span>
+          </button>`;
+      })
+      .join('');
+
+    const feedbackHtml = isAnswered
+      ? `
+        <div class="unit-feedback-box ${isCorrect ? 'is-correct' : 'is-wrong'}">
+          <div class="unit-feedback-title">
+            ${isCorrect ? `${ico('check-circle', 15)} Chính xác!` : `${ico('x-circle', 15)} Chưa đúng — Đáp án đúng là ${String.fromCharCode(65 + q.answerIndex)}`}
+          </div>
+          <p class="muted-meta">${esc(q.explanation || '')}</p>
+          <div class="unit-feedback-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-unit-next="${esc(skillKey)}">
+              ${idx + 1 < total ? 'Câu tiếp theo →' : 'Xem kết quả'}
+            </button>
+          </div>
+        </div>`
+      : '';
+
+    return `
+      <div class="unit-quiz-card">
+        <div class="question-meta-row">
+          <span class="pill-badge">Câu ${idx + 1} / ${total}</span>
+          ${dotsHtml}
+        </div>
+        ${audioHtml}
+        ${transcriptHtml}
+        ${readingHtml}
+        <p class="question-prompt">${esc(q.prompt)}</p>
+        <div class="unit-options-grid">${optionsHtml}</div>
+        ${feedbackHtml}
+      </div>
+    `;
+  }
+
+  function renderUnitWritingBody(unit, pack) {
+    if (!unitSkillState) unitSkillState = createInitialUnitSkillState();
+    const tasks = pack.writing || [];
+    const st = unitSkillState.writing;
+    if (!tasks.length) {
+      return '<p class="muted-meta">Chưa có bài luyện viết cho Unit này.</p>';
+    }
+
+    const total = tasks.length;
+    if (st.finished) {
+      const score = tasks.filter((t) => st.results[t.id]?.passed).length;
+      const pct = Math.round((score / total) * 100);
+      const passed = score / total >= 0.6;
+      return `
+        <div class="placement-result-card">
+          <div class="placement-score-badge">Kết quả Writing: ${score}/${total} (${pct}%)</div>
+          <p>${
+            passed
+              ? `${ico('award', 15)} Rất tốt! Bạn đã hoàn thành phần Writing của Unit.`
+              : `${ico('target', 15)} Bạn đạt ${pct}%. Hãy làm đúng từ 60% trở lên để chốt kỹ năng Writing nhé.`
+          }</p>
+          <div class="unit-result-actions">
+            <button type="button" class="btn btn-outline btn-sm" data-unit-retry="writing">
+              ${ico('refresh', 14)} Làm lại
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" data-unit-tab="speaking">Tiếp tục sang Speaking →</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const idx = Math.max(0, Math.min(total - 1, Number(st.index) || 0));
+    const task = tasks[idx];
+    const res = st.results[task.id] || null;
+    const dotsHtml = renderUnitSkillDots(tasks, idx, (item) => {
+      const r = st.results[item.id];
+      if (!r) return '';
+      return r.passed ? 'is-pass' : 'is-fail';
+    });
+
+    if (task.subType === 'reorder') {
+      const pickedIndices = Array.isArray(st.reorderPicked[task.id]) ? st.reorderPicked[task.id] : [];
+      const wordItems =
+        Array.isArray(task.wordItems) && task.wordItems.length
+          ? task.wordItems
+          : task.words.map((w) => ({ text: w, pinyin: '' }));
+      const pickedWords = pickedIndices.map((wIdx) => wordItems[wIdx]?.text).filter(Boolean);
+      const showPy = Boolean(st.showSentencePinyin?.[task.id]);
+
+      const renderChipLabel = (item) =>
+        `<span class="unit-chip-hz hanzi" lang="zh-Hans">${esc(item.text)}</span>${
+          item.pinyin ? `<span class="unit-chip-py pinyin-toggleable">${esc(item.pinyin)}</span>` : ''
+        }`;
+
+      const slotsHtml = pickedIndices.length
+        ? pickedIndices
+            .map(
+              (wIdx, pos) =>
+                `<button type="button" class="unit-word-chip is-picked" data-uw-unpick="${esc(task.id)}" data-pos="${pos}" ${res ? 'disabled' : ''}>${renderChipLabel(wordItems[wIdx] || { text: '', pinyin: '' })}</button>`
+            )
+            .join('')
+        : '<span class="muted-meta">Bấm vào các thẻ từ (kèm Pinyin) bên dưới để ghép câu theo đúng thứ tự...</span>';
+
+      const bankHtml = wordItems
+        .map((item, wIdx) => {
+          const used = pickedIndices.includes(wIdx);
+          return `<button type="button" class="unit-word-chip ${used ? 'is-used' : ''}" data-uw-pick="${esc(task.id)}" data-w-idx="${wIdx}" ${used || res ? 'disabled' : ''}>${renderChipLabel(item)}</button>`;
+        })
+        .join('');
+
+      return `
+        <div class="unit-quiz-card">
+          <div class="question-meta-row">
+            <span class="pill-badge">Writing ${idx + 1} / ${total} · Ghép câu kèm Pinyin</span>
+            ${dotsHtml}
+          </div>
+          <p class="question-prompt">${esc(task.prompt)}</p>
+          ${task.meaning ? `<p class="muted-meta">Nghĩa cần diễn đạt: <strong>${esc(task.meaning)}</strong></p>` : ''}
+          ${
+            task.targetPinyin
+              ? `<div class="unit-audio-bar">
+                  <button type="button" class="btn btn-ghost btn-xs" data-uw-toggle-py="${esc(task.id)}">
+                    ${showPy ? ico('eye-off', 14) : ico('eye', 14)} ${showPy ? 'Ẩn Pinyin câu mẫu' : 'Xem Pinyin câu mẫu'}
+                  </button>
+                  <button type="button" class="btn btn-outline btn-xs" data-unit-speak="${esc(task.targetHanzi)}">${ico('volume', 14)} Nghe mẫu</button>
+                </div>
+                ${showPy ? `<div class="unit-listening-transcript"><span class="pinyin-toggleable">${esc(task.targetPinyin)}</span></div>` : ''}`
+              : ''
+          }
+          <div class="unit-writing-slots" aria-live="polite">${slotsHtml}</div>
+          <div class="unit-word-bank">${bankHtml}</div>
+          ${
+            !res
+              ? `<div class="unit-writing-actions">
+                  <button type="button" class="btn btn-outline btn-xs" data-uw-clear="${esc(task.id)}">Xóa chọn</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-uw-check-reorder="${esc(task.id)}" ${pickedWords.length ? '' : 'disabled'}>Kiểm tra câu</button>
+                </div>`
+              : `<div class="unit-feedback-box ${res.passed ? 'is-correct' : 'is-wrong'}">
+                  <div class="unit-feedback-title">
+                    ${res.passed ? `${ico('check-circle', 15)} Chính xác!` : `${ico('x-circle', 15)} Thứ tự chuẩn: ${esc(task.targetHanzi)}`}
+                  </div>
+                  ${task.targetPinyin ? `<p class="muted-meta"><strong>Pinyin:</strong> ${esc(task.targetPinyin)}</p>` : ''}
+                  <p class="muted-meta">${esc(task.explanation)}</p>
+                  <div class="unit-feedback-actions">
+                    <button type="button" class="btn btn-outline btn-xs" data-unit-speak="${esc(task.targetHanzi)}">${ico('volume', 14)} Nghe câu</button>
+                    <button type="button" class="btn btn-primary btn-sm" data-unit-next="writing">${idx + 1 < total ? 'Bài tiếp theo →' : 'Xem kết quả'}</button>
+                  </div>
+                </div>`
+          }
+        </div>
+      `;
+    }
+
+    // subType === 'pinyin_type'
+    const typedVal = st.typed[task.id] || '';
+    const hintShown = Boolean(st.hintShown[task.id]);
+    return `
+      <div class="unit-quiz-card">
+        <div class="question-meta-row">
+          <span class="pill-badge">Writing ${idx + 1} / ${total} · Gõ Pinyin → Chữ Hán</span>
+          ${dotsHtml}
+        </div>
+        <p class="question-prompt">${esc(task.prompt)}</p>
+        <div class="unit-pinyin-prompt-box">
+          <span class="muted-meta">Nghĩa tiếng Việt (${Number(task.syllableCount) || 1} chữ Hán):</span>
+          <strong class="unit-vi-meaning">${esc(task.meaning)}</strong>
+          <button type="button" class="btn btn-outline btn-xs" data-unit-speak="${esc(task.targetHanzi)}">${ico('volume', 14)} Nghe âm</button>
+        </div>
+        ${
+          !res
+            ? `<div class="unit-pinyin-input-row">
+                <input
+                  type="text"
+                  class="form-input"
+                  data-uw-pinyin-input="${esc(task.id)}"
+                  value="${esc(typedVal)}"
+                  placeholder="Gõ pinyin (vd: ni hao, ni3 hao3) hoặc chữ Hán..."
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                />
+                <button type="button" class="btn btn-primary btn-sm" data-uw-check-pinyin="${esc(task.id)}">Kiểm tra</button>
+              </div>
+              <div class="unit-writing-actions">
+                <button type="button" class="btn btn-ghost btn-xs" data-uw-hint="${esc(task.id)}">${ico('lightbulb', 14)} Gợi ý Pinyin</button>
+                <button type="button" class="btn btn-outline btn-xs" data-uw-reveal="${esc(task.id)}">${ico('eye', 14)} Xem đáp án</button>
+              </div>
+              ${hintShown ? `<p class="muted-meta" style="margin-top:0.45rem;">Gợi ý Pinyin: <code>${esc(task.hint || '')}</code></p>` : ''}`
+            : `<div class="unit-feedback-box ${res.passed ? 'is-correct' : 'is-wrong'}">
+                <div class="unit-feedback-title">
+                  ${res.passed ? `${ico('check-circle', 15)} Chính xác!` : `${ico('eye', 15)} Đáp án mẫu:`}
+                </div>
+                <div class="unit-hanzi-unlocked">
+                  <span class="hanzi unit-hanzi-big" lang="zh-Hans">${esc(task.targetHanzi)}</span>
+                  <span class="pill-badge">${esc(task.targetPinyin)}</span>
+                </div>
+                ${
+                  task.exampleHanzi
+                    ? `<p class="muted-meta">Ví dụ: <strong class="hanzi" lang="zh-Hans">${esc(task.exampleHanzi)}</strong> (${esc(task.examplePinyin || '')})</p>`
+                    : ''
+                }
+                <p class="muted-meta">${esc(task.explanation)}</p>
+                <div class="unit-feedback-actions">
+                  <button type="button" class="btn btn-outline btn-xs" data-unit-speak="${esc(task.targetHanzi)}">${ico('volume', 14)} Nghe</button>
+                  <button type="button" class="btn btn-jade-soft btn-xs" data-unit-jump-write="${esc(task.targetHanzi)}" data-uw-task-id="${esc(task.id)}">${ico('edit', 14)} Tập viết nét</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-unit-next="writing">${idx + 1 < total ? 'Bài tiếp theo →' : 'Xem kết quả'}</button>
+                </div>
+              </div>`
+        }
+      </div>
+    `;
+  }
+
+  function renderUnitSpeakingBody(unit, pack) {
+    if (!unitSkillState) unitSkillState = createInitialUnitSkillState();
+    const tasks = pack.speaking || [];
+    const st = unitSkillState.speaking;
+    if (!tasks.length) {
+      return '<p class="muted-meta">Chưa có bài luyện nói cho Unit này.</p>';
+    }
+
+    const total = tasks.length;
+    if (st.finished) {
+      const score = tasks.filter((t) => st.results[t.id]?.passed).length;
+      const pct = Math.round((score / total) * 100);
+      const passed = score / total >= 0.6;
+      return `
+        <div class="placement-result-card">
+          <div class="placement-score-badge">Kết quả Speaking: ${score}/${total} (${pct}%)</div>
+          <p>${
+            passed
+              ? `${ico('award', 15)} Xuất sắc! Bạn đã hoàn thành kỹ năng Speaking của Unit.`
+              : `${ico('target', 15)} Bạn đạt ${pct}%. Hãy hoàn thành tối thiểu 60% câu mẫu để ghi nhận Speaking nhé.`
+          }</p>
+          <div class="unit-result-actions">
+            <button type="button" class="btn btn-outline btn-sm" data-unit-retry="speaking">
+              ${ico('refresh', 14)} Luyện lại
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" data-unit-tab="quiz">Chuyển sang Ngữ pháp &amp; Quiz →</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const idx = Math.max(0, Math.min(total - 1, Number(st.index) || 0));
+    const task = tasks[idx];
+    const res = st.results[task.id] || null;
+    const spokenText = st.transcript[task.id] || '';
+    const recording = st.recordings?.[task.id] || null;
+    const dotsHtml = renderUnitSkillDots(tasks, idx, (item) => {
+      const r = st.results[item.id];
+      if (!r) return '';
+      return r.passed ? 'is-pass' : 'is-fail';
+    });
+
+    const recordingHtml = recording?.url
+      ? `
+        <div class="unit-self-recording-box">
+          <div class="unit-self-recording-label">${ico('headphones', 14)} Nghe lại phát âm của bạn:</div>
+          <audio controls preload="metadata" src="${esc(recording.url)}" class="unit-self-audio"></audio>
+        </div>`
+      : '';
+
+    const breakdownHtml =
+      res && Array.isArray(res.charBreakdown) && res.charBreakdown.length
+        ? `
+          <div class="unit-speak-breakdown-wrap">
+            <div class="muted-meta" style="margin-bottom:0.35rem;">Chi tiết từng chữ (bấm vào chữ màu đỏ để nghe mẫu chậm 0.75x và luyện lại):</div>
+            <div class="unit-speak-breakdown">
+              ${res.charBreakdown
+                .map(
+                  (item) => `
+                  <button
+                    type="button"
+                    class="unit-speak-char ${item.ok ? 'is-ok' : 'is-weak'}"
+                    data-unit-speak-slow="${esc(item.char)}"
+                    title="${item.ok ? 'Phát âm rõ' : 'Phát âm chưa rõ — bấm để nghe chậm'}"
+                  >
+                    <span class="hanzi">${esc(item.char)}</span>
+                    ${item.pinyin ? `<span class="unit-speak-char-py">${esc(item.pinyin)}</span>` : ''}
+                  </button>`
+                )
+                .join('')}
+            </div>
+            ${
+              res.weakChars?.length
+                ? `<p class="unit-weak-chars-note">${ico('alert-triangle', 14)} ${esc(res.feedbackSummary || '')}</p>`
+                : `<p class="muted-meta">${esc(res.feedbackSummary || '')}</p>`
+            }
+          </div>`
+        : '';
+
+    return `
+      <div class="unit-quiz-card unit-speaking-card">
+        <div class="question-meta-row">
+          <span class="pill-badge">Speaking ${idx + 1} / ${total}</span>
+          ${dotsHtml}
+        </div>
+        <p class="question-prompt">${esc(task.prompt)}</p>
+        <div class="unit-speaking-target">
+          <div class="hanzi unit-hanzi-big" lang="zh-Hans">${esc(task.targetHanzi)}</div>
+          ${task.targetPinyin ? `<div class="muted-meta pinyin-toggleable">${esc(task.targetPinyin)}</div>` : ''}
+          ${task.meaning ? `<div class="muted-meta meaning-toggleable">${esc(task.meaning)}</div>` : ''}
+          ${task.tip ? `<div class="muted-meta" style="margin-top:0.25rem;">${esc(task.tip)}</div>` : ''}
+        </div>
+
+        <div class="unit-audio-bar">
+          <button type="button" class="btn btn-outline btn-xs" data-unit-speak="${esc(task.targetHanzi)}">${ico('volume', 14)} Nghe mẫu (1.0x)</button>
+          <button type="button" class="btn btn-outline btn-xs" data-unit-speak-slow="${esc(task.targetHanzi)}">${ico('headphones', 14)} Nghe chậm (0.75x)</button>
+        </div>
+
+        <div class="unit-speaking-controls">
+          <button type="button" class="btn ${st.listeningMic ? 'btn-primary is-recording' : 'btn-primary'} btn-sm unit-mic-btn" data-us-mic="${esc(task.id)}">
+            ${ico('mic', 15)} ${st.listeningMic ? 'Đang ghi âm & chấm... Bấm để dừng' : 'Ghi âm & Nói (zh-CN)'}
+          </button>
+          <button type="button" class="btn btn-jade-soft btn-sm" data-us-self-pass="${esc(task.id)}">
+            ${ico('check', 14)} Đã đọc to theo mẫu (Đạt)
+          </button>
+        </div>
+
+        ${recordingHtml}
+
+        ${
+          spokenText || res
+            ? `<div class="unit-feedback-box ${res?.passed ? 'is-correct' : 'is-wrong'}">
+                <div class="unit-feedback-title">
+                  ${
+                    res?.passed
+                      ? `${ico('check-circle', 15)} Đạt chuẩn phát âm (${res.scorePct ?? 100}%)`
+                      : `${ico('alert-triangle', 15)} Độ khớp: ${res?.scorePct ?? 0}% — Xem các chữ cần sửa bên dưới và thử ghi âm lại`
+                  }
+                </div>
+                ${spokenText ? `<p class="muted-meta">Hệ thống nghe được: <span class="hanzi" lang="zh-Hans">${esc(spokenText)}</span></p>` : ''}
+                ${breakdownHtml}
+                <div class="unit-feedback-actions">
+                  <button type="button" class="btn btn-primary btn-sm" data-unit-next="speaking">
+                    ${idx + 1 < total ? 'Câu tiếp theo →' : 'Hoàn thành Speaking'}
+                  </button>
+                </div>
+              </div>`
+            : ''
+        }
+      </div>
+    `;
   }
 
   function renderUnitModalBody() {
@@ -650,11 +1240,9 @@
     const titleEl = $('modal-unit-title');
     if (!body || !bridge || !root.HSKCurriculum) return;
 
-    const state = bridge.getState();
-    const levelData = bridge.getLevelData(state.activeLevel);
-    const path = root.HSKCurriculum.buildLearningPath(state.activeLevel, levelData, state);
-    const unit = path.units.find((u) => u.id === activeUnitId) || path.units[0];
-    if (!unit) return;
+    const ctx = getUnitContext();
+    if (!ctx) return;
+    const { state, levelData, unit, pack } = ctx;
 
     if (titleEl) {
       titleEl.innerHTML = `${ico('book-open', 18)} Unit ${unit.unitNumber}: ${esc(unit.title)} (HSK ${unit.level})`;
@@ -663,122 +1251,277 @@
     const srsMap = state.srs || {};
     const totalVocab = unit.vocab.length;
     const vocabPreview = unitVocabExpanded ? unit.vocab : unit.vocab.slice(0, 12);
-    const quizQuestions = root.HSKCurriculum.buildUnitQuiz(unit, levelData.vocab);
+    const quizQuestions = root.HSKCurriculum.buildUnitQuiz(unit, levelData.vocab, levelData.grammar);
 
-    const vocabHtml = vocabPreview
-      .map((v) => {
-        const isMastered = srsMap[v.id]?.level === 'mastered';
-        return `
-        <div class="unit-vocab-row ${isMastered ? 'is-mastered-row' : ''}">
-          <div>
-            <strong class="hanzi" lang="zh-CN">${esc(v.hanzi)}</strong>
-            <span class="pinyin-toggleable"> (${esc(v.pinyin)})</span>
-            <div class="muted-meta meaning-toggleable">${esc(v.meaning)}</div>
-          </div>
-          <div class="unit-vocab-row-actions">
-            <button type="button" class="btn-unit-vocab-check ${isMastered ? 'is-mastered' : ''}" data-toggle-unit-vocab="${esc(v.id)}" title="Đánh dấu đã thuộc từ này">
-              ${isMastered ? ico('check', 13) : ico('plus', 13)} ${isMastered ? 'Đã thuộc' : 'Thuộc'}
-            </button>
-            <button type="button" class="btn-icon" data-unit-speak="${esc(v.hanzi)}" title="Nghe phát âm">${ico('volume', 15)}</button>
-          </div>
-        </div>`;
-      })
-      .join('');
+    const tabs = [
+      { id: 'vocab', icon: 'layers', label: '1. Từ vựng', done: Boolean(unit.lessons[0]?.done) },
+      { id: 'listening', icon: 'headphones', label: '2. Listening', done: Boolean(unit.lessons[1]?.done) },
+      { id: 'reading', icon: 'book-open', label: '3. Reading', done: Boolean(unit.lessons[2]?.done) },
+      { id: 'writing', icon: 'edit', label: '4. Writing', done: Boolean(unit.lessons[3]?.done) },
+      { id: 'speaking', icon: 'mic', label: '5. Speaking', done: Boolean(unit.lessons[4]?.done) },
+      { id: 'quiz', icon: 'award', label: '6. Ngữ pháp & Quiz', done: Boolean(unit.lessons[6]?.done) },
+    ];
 
-    const grammarHtml = unit.grammar.length
-      ? unit.grammar
+    const tabsHtml = `
+      <div class="unit-skill-tabs" role="tablist" aria-label="Các kỹ năng trong Unit">
+        ${tabs
           .map(
-            (g) => `
-          <div class="unit-grammar-row">
-            <strong>${esc(g.title)}</strong> · <code>${esc(g.pattern || '')}</code>
-            <p class="muted-meta">${esc(g.summary || g.explanation || '')}</p>
-            ${g.example ? `<div class="hanzi" lang="zh-CN">${esc(g.example)} <button type="button" class="btn-icon" data-unit-speak="${esc(g.example)}" title="Nghe ví dụ">${ico('volume', 15)}</button></div>` : ''}
-          </div>`
+            (t) => `
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${unitActiveTab === t.id ? 'true' : 'false'}"
+              class="unit-skill-tab ${unitActiveTab === t.id ? 'active' : ''} ${t.done ? 'is-done' : ''}"
+              data-unit-tab="${esc(t.id)}"
+            >
+              ${t.done ? ico('check-circle', 13) : ico(t.icon, 13)}
+              <span>${esc(t.label)}</span>
+            </button>`
           )
-          .join('')
-      : '<p class="muted-meta">Unit này tập trung củng cố từ vựng và phản xạ câu giao tiếp.</p>';
+          .join('')}
+      </div>`;
 
-    const quizHtml = unitQuizResult
-      ? `
-        <div class="placement-result-card">
-          <div class="placement-score-badge">Điểm Mini-Quiz: ${unitQuizResult.score}/${unitQuizResult.total}</div>
-          <p>${
-            unitQuizResult.passed
-              ? `${ico('award', 15)} Chúc mừng! Bạn đã hoàn thành Unit này và mở khóa Unit tiếp theo.`
-              : `${ico('target', 15)} Hãy đạt ít nhất 60% để chốt Unit nhé.`
-          }</p>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-unit-quiz-retry">${ico('refresh', 14)} Làm lại Mini-Quiz</button>
-        </div>
-      `
-      : quizQuestions
-          .map(
-            (q, idx) => `
-            <div class="placement-q-card">
-              <div class="question-meta-row">
-                <span class="pill-badge">Câu ${idx + 1}/${quizQuestions.length}</span>
-                ${q.audioText ? `<button type="button" class="btn btn-outline btn-xs" data-unit-speak="${esc(q.audioText)}">${ico('volume', 14)} Nghe</button>` : ''}
-              </div>
-              <p class="question-prompt">${esc(q.prompt)}</p>
-              <div class="options-list">
-                ${q.options
-                  .map((opt, oIdx) => {
-                    const selected = unitQuizAnswers[q.id] === oIdx;
-                    return `<button type="button" class="option-pill ${selected ? 'selected' : ''}" data-uq-id="${esc(q.id)}" data-uq-opt="${oIdx}">${String.fromCharCode(65 + oIdx)}. ${esc(opt)}</button>`;
-                  })
-                  .join('')}
-              </div>
+    let tabBodyHtml = '';
+
+    if (unitActiveTab === 'vocab') {
+      const vocabHtml = vocabPreview
+        .map((v) => {
+          const isMastered = srsMap[v.id]?.level === 'mastered';
+          return `
+          <div class="unit-vocab-row ${isMastered ? 'is-mastered-row' : ''}">
+            <div>
+              <strong class="hanzi" lang="zh-Hans">${esc(v.hanzi)}</strong>
+              <span class="pinyin-toggleable"> (${esc(v.pinyin)})</span>
+              <div class="muted-meta meaning-toggleable">${esc(v.meaning)}</div>
             </div>
-          `
-          )
-          .join('');
+            <div class="unit-vocab-row-actions">
+              <button type="button" class="btn-unit-vocab-check ${isMastered ? 'is-mastered' : ''}" data-toggle-unit-vocab="${esc(v.id)}" title="Đánh dấu đã thuộc từ này">
+                ${isMastered ? ico('check', 13) : ico('plus', 13)} ${isMastered ? 'Đã thuộc' : 'Thuộc'}
+              </button>
+              <button type="button" class="btn-icon" data-unit-speak="${esc(v.hanzi)}" title="Nghe phát âm">${ico('volume', 15)}</button>
+            </div>
+          </div>`;
+        })
+        .join('');
 
-    body.innerHTML = `
-      <div class="unit-modal-section">
-        <div class="unit-sec-head">
-          <h4>1. Từ vựng Unit (Đã thuộc ${unit.masteredVocabCount}/${totalVocab} từ)</h4>
-          <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
-            ${
-              totalVocab > 12
-                ? `<button type="button" class="btn btn-ghost btn-xs" id="btn-unit-vocab-expand">${
-                    unitVocabExpanded ? 'Thu gọn (12 từ)' : `Xem toàn bộ ${totalVocab} từ`
-                  }</button>`
-                : ''
-            }
-            <button type="button" class="btn btn-outline btn-xs" data-mark-lesson="${esc(unit.id)}-vocab">
-              ${unit.lessons[0]?.done ? `${ico('check-circle', 13)} Đã học từ vựng` : `${ico('check', 13)} Đánh dấu đã thuộc tất cả`}
+      tabBodyHtml = `
+        <div class="unit-modal-section">
+          <div class="unit-sec-head">
+            <h4>Từ vựng Unit (Đã thuộc ${unit.masteredVocabCount}/${totalVocab} từ)</h4>
+            <div class="unit-vocab-mode-bar">
+              <button type="button" class="btn ${unitVocabView === 'quiz' ? 'btn-primary' : 'btn-outline'} btn-xs" data-unit-vocab-view="quiz">
+                Trắc nghiệm 4 đáp án
+              </button>
+              <button type="button" class="btn ${unitVocabView === 'list' ? 'btn-primary' : 'btn-outline'} btn-xs" data-unit-vocab-view="list">
+                Bảng từ vựng (${totalVocab})
+              </button>
+            </div>
+          </div>
+          ${
+            unitVocabView === 'quiz'
+              ? renderUnitMcqRunner({
+                  skillKey: 'vocabQuiz',
+                  questions: pack.vocabQuiz,
+                  nextTab: 'listening',
+                  nextLabel: 'Tiếp tục sang Listening →',
+                  emptyText: 'Chưa có câu hỏi từ vựng cho Unit này.',
+                })
+              : `
+                <div class="unit-sec-head" style="margin-bottom:0.65rem;">
+                  <span class="muted-meta">Bấm vào biểu tượng loa để nghe hoặc đánh dấu thuộc từng từ.</span>
+                  <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+                    ${
+                      totalVocab > 12
+                        ? `<button type="button" class="btn btn-ghost btn-xs" id="btn-unit-vocab-expand">${
+                            unitVocabExpanded ? 'Thu gọn (12 từ)' : `Xem toàn bộ ${totalVocab} từ`
+                          }</button>`
+                        : ''
+                    }
+                    <button type="button" class="btn btn-outline btn-xs" data-mark-lesson="${esc(unit.id)}-vocab">
+                      ${unit.lessons[0]?.done ? `${ico('check-circle', 13)} Đã học từ vựng` : `${ico('check', 13)} Đánh dấu đã thuộc tất cả`}
+                    </button>
+                  </div>
+                </div>
+                <div class="unit-vocab-grid">${vocabHtml}</div>
+              `
+          }
+        </div>`;
+    } else if (unitActiveTab === 'listening') {
+      tabBodyHtml = `
+        <div class="unit-modal-section">
+          <div class="unit-sec-head">
+            <h4>Listening · Nghe hiểu 4 đáp án</h4>
+            <span class="pill-badge ${unit.lessons[1]?.done ? 'srs-mastered' : ''}">${unit.lessons[1]?.done ? 'Đã hoàn thành' : 'Chưa xong'}</span>
+          </div>
+          ${renderUnitMcqRunner({
+            skillKey: 'listening',
+            questions: pack.listening,
+            nextTab: 'reading',
+            nextLabel: 'Tiếp tục sang Reading →',
+            emptyText: 'Chưa có câu luyện nghe cho Unit này.',
+            isListening: true,
+          })}
+        </div>`;
+    } else if (unitActiveTab === 'reading') {
+      tabBodyHtml = `
+        <div class="unit-modal-section">
+          <div class="unit-sec-head">
+            <h4>Reading · Đọc hiểu &amp; Điền từ</h4>
+            <span class="pill-badge ${unit.lessons[2]?.done ? 'srs-mastered' : ''}">${unit.lessons[2]?.done ? 'Đã hoàn thành' : 'Chưa xong'}</span>
+          </div>
+          ${renderUnitMcqRunner({
+            skillKey: 'reading',
+            questions: pack.reading,
+            nextTab: 'writing',
+            nextLabel: 'Tiếp tục sang Writing →',
+            emptyText: 'Chưa có bài đọc hiểu cho Unit này.',
+            isReading: true,
+          })}
+        </div>`;
+    } else if (unitActiveTab === 'writing') {
+      tabBodyHtml = `
+        <div class="unit-modal-section">
+          <div class="unit-sec-head">
+            <h4>Writing · Sắp xếp câu &amp; Gõ Pinyin → Chữ Hán</h4>
+            <span class="pill-badge ${unit.lessons[3]?.done ? 'srs-mastered' : ''}">${unit.lessons[3]?.done ? 'Đã hoàn thành' : 'Chưa xong'}</span>
+          </div>
+          ${renderUnitWritingBody(unit, pack)}
+        </div>`;
+    } else if (unitActiveTab === 'speaking') {
+      tabBodyHtml = `
+        <div class="unit-modal-section">
+          <div class="unit-sec-head">
+            <h4>Speaking · Luyện phát âm &amp; Phản xạ câu</h4>
+            <span class="pill-badge ${unit.lessons[4]?.done ? 'srs-mastered' : ''}">${unit.lessons[4]?.done ? 'Đã hoàn thành' : 'Chưa xong'}</span>
+          </div>
+          ${renderUnitSpeakingBody(unit, pack)}
+        </div>`;
+    } else {
+      const grState = unitSkillState?.grammar || { inputs: {}, results: {}, aiLoading: {}, aiFeedback: {} };
+      const grammarHtml = unit.grammar.length
+        ? unit.grammar
+            .map((g) => {
+              const gVal = grState.inputs?.[g.id] || '';
+              const gRes = grState.results?.[g.id] || null;
+              const aiLoading = Boolean(grState.aiLoading?.[g.id]);
+              const aiFb = grState.aiFeedback?.[g.id] || null;
+              return `
+            <div class="unit-grammar-row">
+              <strong>${esc(g.title)}</strong> · <code>${esc(g.pattern || '')}</code>
+              <p class="muted-meta">${esc(g.summary || g.explanation || '')}</p>
+              ${g.example ? `<div class="hanzi" lang="zh-Hans">${esc(g.example)} <button type="button" class="btn-icon" data-unit-speak="${esc(g.example)}" title="Nghe ví dụ">${ico('volume', 15)}</button></div>` : ''}
+              <div class="unit-grammar-practice">
+                <label class="unit-grammar-practice-label" for="ug-inp-${esc(g.id)}">Đặt câu ví dụ với cấu trúc này để kiểm tra:</label>
+                <div class="unit-grammar-input-row">
+                  <input
+                    type="text"
+                    id="ug-inp-${esc(g.id)}"
+                    class="form-input"
+                    data-ug-input="${esc(g.id)}"
+                    value="${esc(gVal)}"
+                    placeholder="Nhập câu tiếng Trung (vd: ${esc(g.example || g.pattern || '')})..."
+                  />
+                  <button type="button" class="btn btn-primary btn-sm" data-ug-check="${esc(g.id)}">Kiểm tra câu</button>
+                  <button type="button" class="btn btn-jade-soft btn-sm" data-ug-ai-check="${esc(g.id)}" ${aiLoading ? 'disabled' : ''}>
+                    ${ico('sparkles', 14)} ${aiLoading ? 'Đang chấm...' : 'AI chấm sâu'}
+                  </button>
+                </div>
+                ${
+                  gRes
+                    ? `<div class="unit-grammar-feedback ${gRes.passed ? 'is-correct' : 'is-wrong'}">
+                        <div class="unit-feedback-title">
+                          ${gRes.passed ? `${ico('check-circle', 15)} Câu đặt đúng cấu trúc!` : `${ico('x-circle', 15)} Câu chưa đúng cấu trúc — Lý do sai:`}
+                        </div>
+                        ${
+                          gRes.issues?.length
+                            ? `<ul class="unit-grammar-issue-list">${gRes.issues.map((iss) => `<li>${esc(iss)}</li>`).join('')}</ul>`
+                            : ''
+                        }
+                        ${
+                          gRes.tips?.length
+                            ? `<p class="muted-meta" style="margin-top:0.35rem;">${gRes.tips.map((tp) => esc(tp)).join(' ')}</p>`
+                            : ''
+                        }
+                      </div>`
+                    : ''
+                }
+                ${
+                  aiFb
+                    ? `<div class="unit-grammar-feedback ${aiFb.isCorrect ? 'is-correct' : 'is-wrong'}">
+                        <div class="unit-feedback-title">${ico('sparkles', 14)} Nhận xét AI: ${aiFb.isCorrect ? 'Tự nhiên & chuẩn xác' : 'Cần chỉnh sửa'}</div>
+                        <p class="muted-meta">${esc(aiFb.explanation || '')}</p>
+                        ${aiFb.correctedSentence ? `<p class="muted-meta">Câu sửa gợi ý: <strong class="hanzi" lang="zh-Hans">${esc(aiFb.correctedSentence)}</strong></p>` : ''}
+                      </div>`
+                    : ''
+                }
+              </div>
+            </div>`;
+            })
+            .join('')
+        : '<p class="muted-meta">Unit này tập trung củng cố từ vựng và phản xạ câu giao tiếp.</p>';
+
+      const quizHtml = unitQuizResult
+        ? `
+          <div class="placement-result-card">
+            <div class="placement-score-badge">Điểm Mini-Quiz: ${unitQuizResult.score}/${unitQuizResult.total}</div>
+            <p>${
+              unitQuizResult.passed
+                ? `${ico('award', 15)} Chúc mừng! Bạn đã hoàn thành Unit này và mở khóa Unit tiếp theo.`
+                : `${ico('target', 15)} Hãy đạt ít nhất 60% để chốt Unit nhé.`
+            }</p>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-unit-quiz-retry">${ico('refresh', 14)} Làm lại Mini-Quiz</button>
+          </div>
+        `
+        : quizQuestions
+            .map(
+              (q, idx) => `
+              <div class="placement-q-card">
+                <div class="question-meta-row">
+                  <span class="pill-badge">Câu ${idx + 1}/${quizQuestions.length}</span>
+                  ${q.audioText ? `<button type="button" class="btn btn-outline btn-xs" data-unit-speak="${esc(q.audioText)}">${ico('volume', 14)} Nghe</button>` : ''}
+                </div>
+                <p class="question-prompt">${esc(q.prompt)}</p>
+                <div class="options-list">
+                  ${q.options
+                    .map((opt, oIdx) => {
+                      const selected = unitQuizAnswers[q.id] === oIdx;
+                      return `<button type="button" class="option-pill ${selected ? 'selected' : ''}" data-uq-id="${esc(q.id)}" data-uq-opt="${oIdx}">${String.fromCharCode(65 + oIdx)}. ${esc(opt)}</button>`;
+                    })
+                    .join('')}
+                </div>
+              </div>
+            `
+            )
+            .join('');
+
+      tabBodyHtml = `
+        <div class="unit-modal-section">
+          <div class="unit-sec-head">
+            <h4>Điểm ngữ pháp (${unit.grammar.length} điểm)</h4>
+            <button type="button" class="btn btn-outline btn-xs" data-mark-lesson="${esc(unit.id)}-grammar">
+              ${unit.lessons[5]?.done ? `${ico('check-circle', 13)} Đã nắm ngữ pháp` : `${ico('check', 13)} Đánh dấu đã nắm`}
             </button>
           </div>
+          ${grammarHtml}
         </div>
-        <div class="unit-vocab-grid">${vocabHtml}</div>
-      </div>
 
-      <div class="unit-modal-section">
-        <div class="unit-sec-head">
-          <h4>2. Điểm ngữ pháp (${unit.grammar.length} điểm)</h4>
-          <button type="button" class="btn btn-outline btn-xs" data-mark-lesson="${esc(unit.id)}-grammar">
-            ${unit.lessons[1]?.done ? `${ico('check-circle', 13)} Đã nắm ngữ pháp` : `${ico('check', 13)} Đánh dấu đã nắm`}
-          </button>
-        </div>
-        ${grammarHtml}
-      </div>
+        <div class="unit-modal-section">
+          <div class="unit-sec-head">
+            <h4>Mini-Quiz chốt Unit</h4>
+            <span class="pill-badge ${unit.lessons[6]?.done ? 'srs-mastered' : ''}">${unit.lessons[6]?.done ? 'Đã hoàn thành' : 'Cần >= 60%'}</span>
+          </div>
+          <div class="placement-questions-list">${quizHtml}</div>
+          ${
+            !unitQuizResult && quizQuestions.length
+              ? `<div class="placement-submit-bar">
+                  <button type="button" class="btn btn-primary" id="btn-submit-unit-quiz">${ico('check-circle', 15)} Nộp Mini-Quiz chốt Unit</button>
+                </div>`
+              : ''
+          }
+        </div>`;
+    }
 
-      <div class="unit-modal-section">
-        <div class="unit-sec-head">
-          <h4>3. Mini-Quiz chốt Unit</h4>
-          <button type="button" class="btn btn-outline btn-xs" data-mark-lesson="${esc(unit.id)}-practice">
-            ${unit.lessons[2]?.done ? `${ico('check-circle', 13)} Đã luyện nghe` : `${ico('check', 13)} Đánh dấu đã luyện nghe`}
-          </button>
-        </div>
-        <div class="placement-questions-list">${quizHtml}</div>
-        ${
-          !unitQuizResult && quizQuestions.length
-            ? `<div class="placement-submit-bar">
-                <button type="button" class="btn btn-primary" id="btn-submit-unit-quiz">${ico('check-circle', 15)} Nộp Mini-Quiz chốt Unit</button>
-              </div>`
-            : ''
-        }
-      </div>
-    `;
+    body.innerHTML = `${tabsHtml}${tabBodyHtml}`;
   }
 
   // --------------------------------------------------------------------------
@@ -820,8 +1563,8 @@
                   <span class="muted-meta">Cao độ: ${esc(t.contour)}</span>
                 </div>
                 <div style="display:flex;align-items:baseline;gap:0.75rem;">
-                  <span class="tone-sample-py">${esc(t.samplePinyin)}</span>
-                  <span class="tone-sample-hz" lang="zh-CN">${esc(t.sampleHanzi)}</span>
+                  <span class="tone-sample-py">${bridge.formatTonePinyin ? bridge.formatTonePinyin(t.samplePinyin) : esc(t.samplePinyin)}</span>
+                  <span class="tone-sample-hz" lang="zh-Hans">${esc(t.sampleHanzi)}</span>
                   <span class="muted-meta">(${esc(t.meaning)}) · ${ico('volume', 14)}</span>
                 </div>
                 <p class="pinyin-tip">${esc(t.tip)}</p>
@@ -939,7 +1682,7 @@
                     .map(
                       (s, sIdx) => `
                       <span class="sandhi-syl" data-syl-idx="${sIdx}">
-                        <span class="sandhi-syl-hz" lang="zh-CN">${esc(s.hanzi)}</span>
+                        <span class="sandhi-syl-hz" lang="zh-Hans">${esc(s.hanzi)}</span>
                         <span class="sandhi-syl-py">${esc(s.basePinyin)}</span>
                       </span>`
                     )
@@ -1268,7 +2011,7 @@
         </div>`;
     } else if (listeningMode === 'cloze' && cloze) {
       exerciseBodyHtml = `
-        <div class="listening-cloze-prompt hanzi" lang="zh-CN">${esc(cloze.masked)}</div>
+        <div class="listening-cloze-prompt hanzi" lang="zh-Hans">${esc(cloze.masked)}</div>
         <div class="options-list">
           ${cloze.options
             .map((opt, oIdx) => `<button type="button" class="option-pill" data-ls-cloze-opt="${oIdx}">${String.fromCharCode(65 + oIdx)}. <span class="hanzi">${esc(opt)}</span></button>`)
@@ -1340,7 +2083,7 @@
         </div>
 
         <div id="ls-transcript-box" class="listening-transcript ${listeningShowTranscript ? '' : 'hidden'}">
-          <div class="hanzi" lang="zh-CN">${esc(item.hanzi)}</div>
+          <div class="hanzi" lang="zh-Hans">${esc(item.hanzi)}</div>
           ${item.pinyin ? `<div class="muted-meta pinyin-toggleable">${esc(item.pinyin)}</div>` : ''}
         </div>
 
@@ -1549,7 +2292,7 @@
         <p class="question-prompt">${esc(task.prompt)}</p>
         ${bodyHtml}
         <div id="wl-sample-box" class="review-explanation hidden">
-          <strong>Đáp án / Câu mẫu tham khảo:</strong> <span class="hanzi" lang="zh-CN">${esc(task.sampleAnswer)}</span>
+          <strong>Đáp án / Câu mẫu tham khảo:</strong> <span class="hanzi" lang="zh-Hans">${esc(task.sampleAnswer)}</span>
           ${task.sampleAnswer ? `<button type="button" class="btn-icon" data-wl-speak="${esc(task.sampleAnswer)}"></button>` : ''}
           ${task.explanation ? `<div class="muted-meta">${esc(task.explanation)}</div>` : ''}
         </div>
@@ -1810,7 +2553,7 @@
                 (ex) => `
               <div class="kl-example-box">
                 <div>
-                  <div class="hanzi-sm" lang="zh-CN">${esc(ex.hanzi)}</div>
+                  <div class="hanzi-sm" lang="zh-Hans">${esc(ex.hanzi)}</div>
                   ${ex.pinyin ? `<div class="muted-meta pinyin-toggleable">${esc(ex.pinyin)}</div>` : ''}
                   ${ex.meaning ? `<div class="muted-meta">${esc(ex.meaning)}</div>` : ''}
                 </div>
@@ -1862,7 +2605,7 @@
                 ${
                   item.hanzi
                     ? `<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
-                        <strong class="hanzi-sm" lang="zh-CN">${esc(item.hanzi)}</strong>
+                        <strong class="hanzi-sm" lang="zh-Hans">${esc(item.hanzi)}</strong>
                         ${item.pinyin ? `<span class="muted-meta pinyin-toggleable">${esc(item.pinyin)}</span>` : ''}
                         <button type="button" class="btn btn-outline btn-xs" data-kl-speak="${esc(item.hanzi)}">${ico('volume', 14)} Nghe</button>
                       </div>`
@@ -2481,7 +3224,7 @@
         return;
       }
       const btn = e.target.closest('[data-open-unit]');
-      if (btn) openUnitModal(btn.dataset.openUnit);
+      if (btn) openUnitModal(btn.dataset.openUnit, btn.dataset.openUnitTab || null);
     });
 
     // Pinyin Lab delegation
@@ -2620,10 +3363,437 @@
     });
 
     // Unit Modal delegation
+    $('unit-lesson-modal-body')?.addEventListener('input', (e) => {
+      const pyInp = e.target.closest('[data-uw-pinyin-input]');
+      if (pyInp && unitSkillState?.writing) {
+        unitSkillState.writing.typed[pyInp.dataset.uwPinyinInput] = pyInp.value;
+        return;
+      }
+      const grInp = e.target.closest('[data-ug-input]');
+      if (grInp && unitSkillState?.grammar) {
+        unitSkillState.grammar.inputs[grInp.dataset.ugInput] = grInp.value;
+      }
+    });
+
+    $('unit-lesson-modal-body')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const pyInp = e.target.closest('[data-uw-pinyin-input]');
+      if (pyInp) {
+        e.preventDefault();
+        const btn = $('unit-lesson-modal-body')?.querySelector(`[data-uw-check-pinyin="${pyInp.dataset.uwPinyinInput}"]`);
+        if (btn) btn.click();
+        return;
+      }
+      const grInp = e.target.closest('[data-ug-input]');
+      if (grInp) {
+        e.preventDefault();
+        const btn = $('unit-lesson-modal-body')?.querySelector(`[data-ug-check="${grInp.dataset.ugInput}"]`);
+        if (btn) btn.click();
+      }
+    });
+
     $('unit-lesson-modal-body')?.addEventListener('click', (e) => {
       const speakBtn = e.target.closest('[data-unit-speak]');
       if (speakBtn) {
         bridge.speakChinese(speakBtn.dataset.unitSpeak, 1.0);
+        return;
+      }
+      const slowBtn = e.target.closest('[data-unit-speak-slow]');
+      if (slowBtn) {
+        bridge.speakChinese(slowBtn.dataset.unitSpeakSlow, 0.75);
+        return;
+      }
+      const tabBtn = e.target.closest('[data-unit-tab]');
+      if (tabBtn) {
+        stopUnitSpeechRec();
+        unitActiveTab = tabBtn.dataset.unitTab || 'vocab';
+        renderUnitModalBody();
+        return;
+      }
+      const viewBtn = e.target.closest('[data-unit-vocab-view]');
+      if (viewBtn) {
+        unitVocabView = viewBtn.dataset.unitVocabView === 'list' ? 'list' : 'quiz';
+        renderUnitModalBody();
+        return;
+      }
+      const txBtn = e.target.closest('[data-toggle-ul-transcript]');
+      if (txBtn && unitSkillState?.listening) {
+        const qId = txBtn.dataset.toggleUlTranscript;
+        unitSkillState.listening.showTranscript[qId] = !unitSkillState.listening.showTranscript[qId];
+        renderUnitModalBody();
+        return;
+      }
+      const mcqBtn = e.target.closest('[data-unit-mcq]');
+      if (mcqBtn) {
+        const skillKey = mcqBtn.dataset.unitMcq;
+        const qId = mcqBtn.dataset.qId;
+        const optIdx = Number(mcqBtn.dataset.optIdx);
+        const ctx = getUnitContext();
+        if (!ctx || !unitSkillState?.[skillKey]) return;
+        const questions = ctx.pack[skillKey] || [];
+        const q = questions.find((item) => item.id === qId);
+        if (!q || typeof unitSkillState[skillKey].answers[qId] === 'number') return;
+
+        unitSkillState[skillKey].answers[qId] = optIdx;
+        const isCorrect = optIdx === q.answerIndex;
+        if (skillKey === 'vocabQuiz' && isCorrect && q.vocabId) {
+          const st = ctx.state;
+          if (!st.srs || typeof st.srs !== 'object') st.srs = {};
+          if (st.srs[q.vocabId]?.level !== 'mastered') {
+            st.srs[q.vocabId] =
+              root.HSKCore && typeof root.HSKCore.computeSrsRating === 'function'
+                ? root.HSKCore.computeSrsRating(st.srs[q.vocabId], 'mastered', Date.now(), 'meaning')
+                : { level: 'mastered', lastRated: Date.now(), nextReview: Date.now() + 7 * 86400000, intervalDays: 7, streak: 1 };
+            bridge.recordStudyMetric({ cards: 1, minutes: 0 });
+            bridge.saveState();
+            bridge.renderAll();
+          }
+        }
+        renderUnitModalBody();
+        const updatedBtn = $('unit-lesson-modal-body')?.querySelector(
+          `[data-unit-mcq="${skillKey}"][data-q-id="${qId}"][data-opt-idx="${optIdx}"]`
+        );
+        if (updatedBtn) gameFx(updatedBtn, isCorrect, '+10 XP');
+        return;
+      }
+      const nextSkillBtn = e.target.closest('[data-unit-next]');
+      if (nextSkillBtn) {
+        const skillKey = nextSkillBtn.dataset.unitNext;
+        const ctx = getUnitContext();
+        if (!ctx || !unitSkillState?.[skillKey]) return;
+        const list = ctx.pack[skillKey] || [];
+        const st = unitSkillState[skillKey];
+        if (st.index + 1 < list.length) {
+          st.index += 1;
+        } else {
+          st.finished = true;
+          let score = 0;
+          if (skillKey === 'writing' || skillKey === 'speaking') {
+            score = list.filter((item) => st.results[item.id]?.passed).length;
+          } else {
+            score = list.filter((item) => st.answers[item.id] === item.answerIndex).length;
+          }
+          const total = Math.max(1, list.length);
+          if (score / total >= 0.6) {
+            const lessonSuffix = skillKey === 'vocabQuiz' ? 'vocab' : skillKey;
+            completeUnitSkillLesson(ctx.unit, lessonSuffix, { score, total });
+          }
+        }
+        renderUnitModalBody();
+        return;
+      }
+      const retrySkillBtn = e.target.closest('[data-unit-retry]');
+      if (retrySkillBtn) {
+        const skillKey = retrySkillBtn.dataset.unitRetry;
+        const fresh = createInitialUnitSkillState();
+        if (unitSkillState && fresh[skillKey]) {
+          stopUnitSpeechRec();
+          if (skillKey === 'speaking') cleanupUnitRecordings();
+          unitSkillState[skillKey] = fresh[skillKey];
+          renderUnitModalBody();
+        }
+        return;
+      }
+      const togglePyBtn = e.target.closest('[data-uw-toggle-py]');
+      if (togglePyBtn && unitSkillState?.writing) {
+        const tId = togglePyBtn.dataset.uwTogglePy;
+        unitSkillState.writing.showSentencePinyin[tId] = !unitSkillState.writing.showSentencePinyin[tId];
+        renderUnitModalBody();
+        return;
+      }
+      const pickBtn = e.target.closest('[data-uw-pick]');
+      if (pickBtn && unitSkillState?.writing) {
+        const taskId = pickBtn.dataset.uwPick;
+        const wIdx = Number(pickBtn.dataset.wIdx);
+        const arr = unitSkillState.writing.reorderPicked[taskId] || [];
+        if (!arr.includes(wIdx)) {
+          unitSkillState.writing.reorderPicked[taskId] = [...arr, wIdx];
+          renderUnitModalBody();
+        }
+        return;
+      }
+      const unpickBtn = e.target.closest('[data-uw-unpick]');
+      if (unpickBtn && unitSkillState?.writing) {
+        const taskId = unpickBtn.dataset.uwUnpick;
+        const pos = Number(unpickBtn.dataset.pos);
+        const arr = [...(unitSkillState.writing.reorderPicked[taskId] || [])];
+        arr.splice(pos, 1);
+        unitSkillState.writing.reorderPicked[taskId] = arr;
+        renderUnitModalBody();
+        return;
+      }
+      const clearBtn = e.target.closest('[data-uw-clear]');
+      if (clearBtn && unitSkillState?.writing) {
+        unitSkillState.writing.reorderPicked[clearBtn.dataset.uwClear] = [];
+        renderUnitModalBody();
+        return;
+      }
+      const checkReorderBtn = e.target.closest('[data-uw-check-reorder]');
+      if (checkReorderBtn && unitSkillState?.writing) {
+        const taskId = checkReorderBtn.dataset.uwCheckReorder;
+        const ctx = getUnitContext();
+        const task = ctx?.pack?.writing?.find((t) => t.id === taskId);
+        if (!task) return;
+        const picked = unitSkillState.writing.reorderPicked[taskId] || [];
+        const userSentence = picked.map((wIdx) => task.words[wIdx]).join('');
+        const passed = userSentence === task.correctAnswer;
+        unitSkillState.writing.results[taskId] = { passed };
+        renderUnitModalBody();
+        const box = $('unit-lesson-modal-body')?.querySelector('.unit-feedback-box');
+        if (box) gameFx(box, passed, '+15 XP');
+        return;
+      }
+      const checkPyBtn = e.target.closest('[data-uw-check-pinyin]');
+      if (checkPyBtn && unitSkillState?.writing) {
+        const taskId = checkPyBtn.dataset.uwCheckPinyin;
+        const ctx = getUnitContext();
+        const task = ctx?.pack?.writing?.find((t) => t.id === taskId);
+        if (!task) return;
+        const inp = $('unit-lesson-modal-body')?.querySelector(`[data-uw-pinyin-input="${taskId}"]`);
+        const rawVal = (inp ? inp.value : unitSkillState.writing.typed[taskId] || '').trim();
+        unitSkillState.writing.typed[taskId] = rawVal;
+        if (!rawVal) {
+          bridge.showToast('Hãy gõ Pinyin hoặc chữ Hán trước khi kiểm tra.', 'warning');
+          return;
+        }
+        const passed =
+          root.HSKCurriculum.isPinyinMatch(rawVal, task.targetPinyin, { strictTone: false }) ||
+          rawVal === task.targetHanzi;
+        if (passed) {
+          unitSkillState.writing.results[taskId] = { passed: true };
+          renderUnitModalBody();
+          const box = $('unit-lesson-modal-body')?.querySelector('.unit-hanzi-unlocked');
+          if (box) gameFx(box, true, '+15 XP');
+        } else {
+          unitSkillState.writing.hintShown[taskId] = true;
+          renderUnitModalBody();
+          const newInp = $('unit-lesson-modal-body')?.querySelector(`[data-uw-pinyin-input="${taskId}"]`);
+          if (newInp) {
+            newInp.focus();
+            gameFx(newInp, false);
+          }
+          bridge.showToast('Chưa khớp, hãy thử lại theo gợi ý Pinyin nhé!', 'info');
+        }
+        return;
+      }
+      const hintBtn = e.target.closest('[data-uw-hint]');
+      if (hintBtn && unitSkillState?.writing) {
+        const taskId = hintBtn.dataset.uwHint;
+        unitSkillState.writing.hintShown[taskId] = true;
+        renderUnitModalBody();
+        return;
+      }
+      const revealBtn = e.target.closest('[data-uw-reveal]');
+      if (revealBtn && unitSkillState?.writing) {
+        const taskId = revealBtn.dataset.uwReveal;
+        unitSkillState.writing.results[taskId] = { passed: false, revealed: true };
+        renderUnitModalBody();
+        return;
+      }
+      const jumpWriteBtn = e.target.closest('[data-unit-jump-write]');
+      if (jumpWriteBtn) {
+        const hanzi = jumpWriteBtn.dataset.unitJumpWrite;
+        closeUnitModal();
+        bridge.openWritingWord?.(hanzi, null);
+        return;
+      }
+      const micBtn = e.target.closest('[data-us-mic]');
+      if (micBtn && unitSkillState?.speaking) {
+        const taskId = micBtn.dataset.usMic;
+        if (unitSkillState.speaking.listeningMic) {
+          stopUnitSpeechRec();
+          renderUnitModalBody();
+          return;
+        }
+        const ctx = getUnitContext();
+        const task = ctx?.pack?.speaking?.find((t) => t.id === taskId);
+        if (!task) return;
+
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const canRecordAudio = Boolean(
+          typeof navigator !== 'undefined' &&
+            navigator.mediaDevices &&
+            typeof navigator.mediaDevices.getUserMedia === 'function' &&
+            typeof MediaRecorder !== 'undefined'
+        );
+
+        if (!SpeechRec && !canRecordAudio) {
+          bridge.showToast('Trình duyệt chưa hỗ trợ Micro hoặc ghi âm. Bạn có thể nghe mẫu, đọc to rồi bấm "Đã đọc to theo mẫu".', 'warning');
+          return;
+        }
+
+        bridge.stopSpeaking();
+        unitSkillState.speaking.listeningMic = true;
+        renderUnitModalBody();
+
+        // 1. Ghi âm song song để người học nghe lại chính giọng mình
+        if (canRecordAudio) {
+          navigator.mediaDevices
+            .getUserMedia({ audio: true })
+            .then((stream) => {
+              if (!unitSkillState?.speaking?.listeningMic) {
+                stream.getTracks().forEach((tr) => tr.stop());
+                return;
+              }
+              unitMediaStream = stream;
+              unitAudioChunks = [];
+              const recAudio = new MediaRecorder(stream);
+              unitMediaRecorder = recAudio;
+              recAudio.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) unitAudioChunks.push(ev.data);
+              };
+              recAudio.onstop = () => {
+                if (unitAudioChunks.length && unitSkillState?.speaking) {
+                  const prevUrl = unitSkillState.speaking.recordings?.[taskId]?.url;
+                  if (prevUrl) {
+                    try {
+                      URL.revokeObjectURL(prevUrl);
+                    } catch (_) {}
+                  }
+                  const blob = new Blob(unitAudioChunks, { type: recAudio.mimeType || 'audio/webm' });
+                  unitSkillState.speaking.recordings[taskId] = {
+                    url: URL.createObjectURL(blob),
+                    mimeType: blob.type,
+                  };
+                  renderUnitModalBody();
+                }
+                unitAudioChunks = [];
+              };
+              recAudio.start();
+            })
+            .catch(() => {});
+        }
+
+        // 2. Nhận diện giọng nói tiếng Trung và chấm từng chữ
+        if (SpeechRec) {
+          try {
+            const rec = new SpeechRec();
+            rec.lang = 'zh-CN';
+            rec.interimResults = true;
+            rec.continuous = false;
+            unitSpeechRec = rec;
+
+            rec.onresult = (event) => {
+              let transcript = '';
+              for (let i = 0; i < event.results.length; i += 1) {
+                transcript += event.results[i][0]?.transcript || '';
+              }
+              if (!unitSkillState?.speaking) return;
+              unitSkillState.speaking.transcript[taskId] = transcript.trim();
+              const ev = root.HSKCurriculum.evaluateSpeakingSimilarity(
+                transcript,
+                task.targetHanzi,
+                task.targetPinyin || ''
+              );
+              unitSkillState.speaking.results[taskId] = ev;
+            };
+            rec.onerror = (event) => {
+              stopUnitSpeechRec();
+              if (event?.error === 'not-allowed' || event?.error === 'service-not-allowed') {
+                bridge.showToast('Micro chưa được cấp quyền. Hãy bật quyền Micro hoặc dùng nút "Đã đọc to theo mẫu".', 'error');
+              }
+              renderUnitModalBody();
+            };
+            rec.onend = () => {
+              stopUnitSpeechRec();
+              renderUnitModalBody();
+            };
+            rec.start();
+          } catch (_) {
+            if (!canRecordAudio) {
+              stopUnitSpeechRec();
+              bridge.showToast('Không thể khởi động Micro trên trình duyệt này.', 'error');
+              renderUnitModalBody();
+            }
+          }
+        }
+        return;
+      }
+      const ugCheckBtn = e.target.closest('[data-ug-check]');
+      if (ugCheckBtn && unitSkillState?.grammar) {
+        const gId = ugCheckBtn.dataset.ugCheck;
+        const ctx = getUnitContext();
+        const g = ctx?.unit?.grammar?.find((item) => item.id === gId);
+        if (!g) return;
+        const inp = $('unit-lesson-modal-body')?.querySelector(`[data-ug-input="${gId}"]`);
+        const rawVal = (inp ? inp.value : unitSkillState.grammar.inputs[gId] || '').trim();
+        unitSkillState.grammar.inputs[gId] = rawVal;
+        const evalRes = root.HSKCurriculum.evaluateGrammarSentence(rawVal, g);
+        unitSkillState.grammar.results[gId] = evalRes;
+        if (evalRes.passed) {
+          const st = ctx.state;
+          if (!st.masteredGrammar || typeof st.masteredGrammar !== 'object') st.masteredGrammar = {};
+          st.masteredGrammar[gId] = true;
+          bridge.recordStudyMetric({ minutes: 1 });
+          bridge.saveState();
+          bridge.renderAll();
+        }
+        renderUnitModalBody();
+        const fbEl = $('unit-lesson-modal-body')?.querySelector(`[data-ug-input="${gId}"]`)
+          ?.closest('.unit-grammar-practice')
+          ?.querySelector('.unit-grammar-feedback');
+        if (fbEl) gameFx(fbEl, evalRes.passed, '+15 XP');
+        return;
+      }
+      const ugAiBtn = e.target.closest('[data-ug-ai-check]');
+      if (ugAiBtn && unitSkillState?.grammar) {
+        const gId = ugAiBtn.dataset.ugAiCheck;
+        const ctx = getUnitContext();
+        const g = ctx?.unit?.grammar?.find((item) => item.id === gId);
+        if (!g) return;
+        const inp = $('unit-lesson-modal-body')?.querySelector(`[data-ug-input="${gId}"]`);
+        const rawVal = (inp ? inp.value : unitSkillState.grammar.inputs[gId] || '').trim();
+        unitSkillState.grammar.inputs[gId] = rawVal;
+        if (!rawVal) {
+          bridge.showToast('Hãy nhập câu tiếng Trung trước khi nhờ AI chấm.', 'warning');
+          return;
+        }
+        if (typeof bridge.callGeminiJSON !== 'function') {
+          bridge.showToast('Chưa cấu hình AI. Hãy dùng nút "Kiểm tra câu" để kiểm tra cấu trúc tức thì.', 'info');
+          return;
+        }
+        unitSkillState.grammar.aiLoading[gId] = true;
+        renderUnitModalBody();
+        const prompt = `Bạn là giáo viên tiếng Trung HSK ${ctx.unit.level}. Học viên đặt câu sau để luyện ngữ pháp "${g.title}" (công thức: ${g.pattern || ''}):
+Câu học viên: "${rawVal}"
+Câu mẫu chuẩn: "${g.example || ''}"
+Hãy trả về đúng JSON: {"isCorrect": boolean, "explanation": "giải thích ngắn bằng tiếng Việt vì sao đúng hoặc sai về ngữ pháp, trật tự từ, nghĩa", "correctedSentence": "câu tiếng Trung sửa lại nếu sai, hoặc chuỗi rỗng nếu đã đúng"}.`;
+        Promise.resolve(bridge.callGeminiJSON({ prompt, useGrounding: false, feature: 'writing_grade' }))
+          .then((aiRes) => {
+            if (!unitSkillState?.grammar) return;
+            unitSkillState.grammar.aiFeedback[gId] = {
+              isCorrect: Boolean(aiRes?.isCorrect),
+              explanation: String(aiRes?.explanation || 'AI đã kiểm tra xong câu của bạn.'),
+              correctedSentence: String(aiRes?.correctedSentence || ''),
+            };
+          })
+          .catch(() => {
+            if (!unitSkillState?.grammar) return;
+            const fbRule = root.HSKCurriculum.evaluateGrammarSentence(rawVal, g);
+            unitSkillState.grammar.aiFeedback[gId] = {
+              isCorrect: fbRule.passed,
+              explanation: fbRule.passed
+                ? 'Không kết nối được AI nhưng bộ kiểm tra cấu trúc cho thấy câu của bạn đúng mẫu ngữ pháp!'
+                : fbRule.issues.join(' '),
+              correctedSentence: fbRule.passed ? '' : g.example || '',
+            };
+          })
+          .finally(() => {
+            if (unitSkillState?.grammar) {
+              unitSkillState.grammar.aiLoading[gId] = false;
+              renderUnitModalBody();
+            }
+          });
+        return;
+      }
+      const selfPassBtn = e.target.closest('[data-us-self-pass]');
+      if (selfPassBtn && unitSkillState?.speaking) {
+        const taskId = selfPassBtn.dataset.usSelfPass;
+        stopUnitSpeechRec();
+        unitSkillState.speaking.results[taskId] = { passed: true, scorePct: 100 };
+        renderUnitModalBody();
+        const box = $('unit-lesson-modal-body')?.querySelector('.unit-feedback-box');
+        if (box) gameFx(box, true, '+15 XP');
         return;
       }
       if (e.target.closest('#btn-unit-vocab-expand')) {
@@ -2645,7 +3815,7 @@
               ? root.HSKCore.computeSrsRating(state.srs[vocabId], 'mastered', Date.now(), 'meaning')
               : { level: 'mastered', lastRated: Date.now(), nextReview: Date.now() + 7 * 86400000, intervalDays: 7, streak: 1 };
         }
-        bridge.recordStudyMetric({ vocab: wasMastered ? 0 : 1, minutes: 0 });
+        bridge.recordStudyMetric({ cards: wasMastered ? 0 : 1, minutes: 0 });
         bridge.saveState();
         renderUnitModalBody();
         bridge.renderAll();
@@ -2675,7 +3845,7 @@
               newlyMastered += 1;
             }
           });
-          bridge.recordStudyMetric({ vocab: newlyMastered, minutes: 2 });
+          bridge.recordStudyMetric({ cards: newlyMastered, minutes: 2 });
         } else if (unit && lessonId.endsWith('-grammar')) {
           if (!state.masteredGrammar || typeof state.masteredGrammar !== 'object') state.masteredGrammar = {};
           unit.grammar.forEach((g) => {
@@ -2705,7 +3875,7 @@
         const path = root.HSKCurriculum.buildLearningPath(state.activeLevel, levelData, state);
         const unit = path.units.find((u) => u.id === activeUnitId) || path.units[0];
         if (!unit) return;
-        const questions = root.HSKCurriculum.buildUnitQuiz(unit, levelData.vocab);
+        const questions = root.HSKCurriculum.buildUnitQuiz(unit, levelData.vocab, levelData.grammar);
         let score = 0;
         questions.forEach((q) => {
           if (unitQuizAnswers[q.id] === q.answerIndex) score += 1;
@@ -3056,7 +4226,7 @@
           fb.innerHTML = `
             <div class="ai-tutor-box" aria-live="polite">
               <strong>${r.offlineFallback ? 'Chấm bài Rule-based Offline' : 'AI Chấm bài'} (HSK 3.0): ${r.score}/10</strong>
-              ${r.correctedSentence ? `<div><strong>Câu gợi ý:</strong> <span class="hanzi" lang="zh-CN">${esc(r.correctedSentence)}</span></div>` : ''}
+              ${r.correctedSentence ? `<div><strong>Câu gợi ý:</strong> <span class="hanzi" lang="zh-Hans">${esc(r.correctedSentence)}</span></div>` : ''}
               ${r.correctedPinyin ? `<div class="muted-meta">${esc(r.correctedPinyin)}</div>` : ''}
               <div>${esc(r.summary)}</div>
               ${errHtml}

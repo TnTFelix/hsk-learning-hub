@@ -9,6 +9,7 @@ const Core = require('../core/srs-engine.js');
 describe('Core SRS Engine & Sync Merge (core/srs-engine.js)', () => {
   it('computes SRS intervals accurately for forgot, vague, and mastered', () => {
     const t0 = 1700000000000;
+    const day0 = Core.startOfLocalDay(t0);
 
     const rForgot = Core.computeSrsRating(null, 'forgot', t0);
     assert.equal(rForgot.level, 'forgot');
@@ -20,17 +21,19 @@ describe('Core SRS Engine & Sync Merge (core/srs-engine.js)', () => {
     assert.equal(rVague1.level, 'vague');
     assert.equal(rVague1.intervalDays, 1);
     assert.equal(rVague1.lapses, 0);
+    assert.equal(rVague1.nextReview, day0 + 1 * Core.DAY_MS);
 
     const rVague2 = Core.computeSrsRating(rVague1, 'vague', t0);
-    assert.equal(rVague2.intervalDays, 2); // Math.round(1 * 1.5) = 2
+    assert.equal(rVague2.intervalDays, 1); // holds at 1 day instead of expanding
 
     const rMastered1 = Core.computeSrsRating(null, 'mastered', t0);
     assert.equal(rMastered1.level, 'mastered');
     assert.equal(rMastered1.intervalDays, 3);
+    assert.equal(rMastered1.nextReview, day0 + 3 * Core.DAY_MS);
 
     const rMastered2 = Core.computeSrsRating(rMastered1, 'mastered', t0);
-    assert.equal(rMastered2.intervalDays, 8); // Math.round(3 * 2.5) = 8
-    assert.equal(rMastered2.nextReview, t0 + 8 * Core.DAY_MS);
+    assert.equal(rMastered2.intervalDays, 8); // Math.round(3 * 2.6) = 8
+    assert.equal(rMastered2.nextReview, day0 + 8 * Core.DAY_MS);
   });
 
   it('migrates legacy hsk*-vx001 SRS IDs and prefers newer lastRated on collision', () => {

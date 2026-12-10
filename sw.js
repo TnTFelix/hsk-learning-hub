@@ -1,20 +1,22 @@
 /* Service Worker for HSK Learning & Practice Hub (R6 Network-First Shell + Bounded Media Caches) */
-const CACHE_NAME = 'hsk-hub-shell-v20';
+const CACHE_NAME = 'hsk-hub-shell-v22';
 const AUDIO_CACHE_NAME = 'hsk-audio-v1';
 const STROKES_CACHE_NAME = 'hsk-hanzi-strokes-v1';
 const MAX_STROKE_ENTRIES = 600;
 const CORE_ASSETS = [
   './',
   './index.html',
-  './style.css?v=20',
-  './core/data-loader.js?v=20',
-  './core/srs-engine.js?v=20',
-  './core/curriculum-engine.js?v=20',
-  './core/ui-icons.js?v=20',
-  './services/audio-service.js?v=20',
-  './services/ai-service.js?v=20',
-  './modules/platform-ui.js?v=20',
-  './app.js?v=20',
+  './style.css?v=22',
+  './core/data-loader.js?v=22',
+  './core/srs-engine.js?v=22',
+  './core/curriculum-engine.js?v=22',
+  './core/hanzi-lookup.js?v=22',
+  './data/hskk-data.js?v=22',
+  './core/ui-icons.js?v=22',
+  './services/audio-service.js?v=22',
+  './services/ai-service.js?v=22',
+  './modules/platform-ui.js?v=22',
+  './app.js?v=22',
   './data/hsk-meta.json',
   './manifest.webmanifest',
   './icons/icon-192.png',
@@ -39,7 +41,6 @@ self.addEventListener('install', (event) => {
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(CORE_ASSETS))
-      .catch(() => undefined)
       .then(() => self.skipWaiting())
   );
 });
@@ -55,7 +56,8 @@ self.addEventListener('activate', (event) => {
               (k) =>
                 k !== CACHE_NAME &&
                 k !== AUDIO_CACHE_NAME &&
-                k !== STROKES_CACHE_NAME
+                k !== STROKES_CACHE_NAME &&
+                !k.startsWith('mlw4d-')
             )
             .map((k) => caches.delete(k))
         )
@@ -77,7 +79,7 @@ self.addEventListener('fetch', (event) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         const res = await fetch(request);
-        if (res && (res.status === 200 || res.type === 'cors')) {
+        if (res && res.status === 200) {
           cache.put(request, res.clone()).then(() => trimCacheLru(STROKES_CACHE_NAME, MAX_STROKE_ENTRIES));
         }
         return res;
@@ -87,6 +89,9 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.origin !== self.location.origin) return;
+
+  // Isolate /world/ game scope: never intercept or serve HSK Hub fallback for /world/
+  if (/(^|\/)world(\/|$)/.test(url.pathname)) return;
 
   // Runtime Cache 2: Static Pinyin/HSK audio assets (Cache-First, never preloaded on install)
   if (url.pathname.includes('/assets/audio/')) {
@@ -109,7 +114,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
           const copy = response.clone();

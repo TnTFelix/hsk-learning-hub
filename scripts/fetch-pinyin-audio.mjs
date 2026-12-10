@@ -29,7 +29,7 @@ const allFiles = fs.readdirSync(srcMp3Dir).filter((f) => f.endsWith('.mp3')).sor
 // Extra specific tones needed beyond tone-1 for tones, initials, finals, sandhi & minimal pair drills
 const EXTRA_TONES = new Set([
   'ma2.mp3', 'ma3.mp3', 'ma4.mp3',
-  'ba4.mp3', 'peng2.mp3', 'da4.mp3', 'ni3.mp3', 'lao3.mp3', 'hao3.mp3',
+  'ba4.mp3', 'peng2.mp3', 'da4.mp3', 'ni2.mp3', 'ni3.mp3', 'lao3.mp3', 'hao3.mp3',
   'qu4.mp3', 'xie4.mp3', 'ren2.mp3', 'zai4.mp3', 'cai4.mp3', 'wo3.mp3',
   'wu3.mp3', 'nv3.mp3', 'nü3.mp3', 'lv3.mp3', 'lü3.mp3', 'lv4.mp3', 'lü4.mp3',
   'ai4.mp3', 'gou3.mp3', 'xie3.mp3', 'xue2.mp3', 'xiao3.mp3', 'liu4.mp3',

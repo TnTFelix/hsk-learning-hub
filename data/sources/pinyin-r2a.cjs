@@ -141,12 +141,17 @@ function buildSyllableChart() {
   })).filter((g) => g.items.length > 0);
 }
 
-const tones = (basePinyin.tones || []).map((t, idx) => ({
-  ...t,
-  audioFile: pickAudio([`ma${t.number || idx + 1}`, 'ma1']),
-  source: AUDIO_SOURCE,
-  sourceUrl: AUDIO_SOURCE_URL,
-}));
+const tones = (basePinyin.tones || []).map((t, idx) => {
+  const toneNum = typeof t.number === 'number' ? t.number : idx + 1;
+  const audioFile =
+    toneNum === 0 ? pickAudio(['ma0', 'ma5']) : pickAudio([`ma${toneNum}`, 'ma1']);
+  return {
+    ...t,
+    audioFile,
+    source: AUDIO_SOURCE,
+    sourceUrl: AUDIO_SOURCE_URL,
+  };
+});
 
 const initialsGroups = (basePinyin.initialsGroups || []).map((g) => ({
   ...g,

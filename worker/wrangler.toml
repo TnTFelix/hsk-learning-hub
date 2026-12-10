@@ -1,0 +1,12 @@
+﻿name = "hsk-gemini-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[placement]
+region = "gcp:us-central1"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hsk-users-db"
+database_id = "83a41faf-e10c-4cb3-854b-efed6ee59569"
+migrations_dir = "migrations"

@@ -13,6 +13,8 @@ const ALLOWED_MODELS = new Set([
   'gemini-2.5-flash',
   'gemini-2.5-pro',
 ]);
+const ADMIN_ONLY_MODELS = new Set(['gemini-3.1-pro-preview', 'gemini-2.5-pro']);
+const ALLOWED_TTS_VOICES = new Set(['Kore', 'Aoede', 'Puck', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Zephyr']);
 const MAX_BODY_BYTES = 131072; // 128 KB
 const MAX_PROGRESS_BYTES = 262144; // 256 KB
 const ADMIN_TOKEN_TTL_MS = 86400000; // 24 hours
@@ -114,15 +116,18 @@ function isOriginAllowed(origin, env) {
   if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
     return true;
   }
+  if (/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.pages\.dev$/i.test(origin)) {
+    return true;
+  }
   return getAllowedOrigins(env).has(origin);
 }
 
 function buildCorsHeaders(origin, allowed) {
   const headers = {
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Scope, X-AI-Feature, X-AI-Cache-Key',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Scope, X-AI-Feature, X-AI-Cache-Key, X-AI-Cache-Scope',
     'Access-Control-Expose-Headers':
-      'X-AI-Quota-Remaining, X-AI-Quota-Limit, X-AI-Quota-Used, X-AI-Quota-Exceeded, X-AI-Cache',
+      'X-AI-Quota-Remaining, X-AI-Quota-Limit, X-AI-Quota-Used, X-AI-Quota-Exceeded, X-AI-Cache, X-AI-Cache-Scope',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -142,6 +147,27 @@ function jsonResponse(body, status, corsHeaders) {
       ...corsHeaders,
     },
   });
+}
+
+async function sha256Hex(str) {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', textEncoder.encode(String(str ?? '')))
+  );
+  let hex = '';
+  for (let i = 0; i < digest.length; i += 1) {
+    hex += digest[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function isRefererOriginAllowed(referer, env) {
+  if (!referer) return false;
+  try {
+    const refOrigin = new URL(referer).origin;
+    return Boolean(refOrigin && refOrigin !== 'null' && isOriginAllowed(refOrigin, env));
+  } catch (_) {
+    return false;
+  }
 }
 
 async function timingSafeEqual(a, b) {
@@ -542,7 +568,8 @@ export default {
         {
           ok: true,
           service: 'hsk-gemini-proxy',
-          schemaVersion: 7,
+          colo: request.cf?.colo || '',
+          schemaVersion: 8,
           aiDailyLimit: getAiDailyLimit(env),
           features: ['ai-quota', 'ai-cache', 'ai-cache-isolation', 'cms', 'knowledge', 'knowledge-cms', 'contracts', 'journals', 'recovery-plans', 'self-delete', 'content-reports'],
           configured: Boolean(env?.GEMINI_API_KEY && String(env.GEMINI_API_KEY).trim()),
@@ -562,11 +589,14 @@ export default {
       }
       const rl = checkRateLimit(`tts:${getClientIp(request)}`, 60, 60000);
       if (!rl.allowed) return rateLimitResponse(rl.retryAfterSec, corsHeaders);
-      const text = String(url.searchParams.get('text') || '').trim();
+      const text = String(url.searchParams.get('text') || '')
+        .normalize('NFC')
+        .replace(/\s+/g, ' ')
+        .trim();
       const rawLang = String(url.searchParams.get('lang') || 'zh-CN').trim();
       const lang = /^[a-zA-Z-]{2,10}$/.test(rawLang) ? rawLang : 'zh-CN';
       const rawVoice = String(url.searchParams.get('voice') || 'Kore').trim();
-      const voice = /^[a-zA-Z0-9_-]{2,40}$/.test(rawVoice) ? rawVoice : 'Kore';
+      const voice = ALLOWED_TTS_VOICES.has(rawVoice) ? rawVoice : 'Kore';
       if (!text || text.length > 200) {
         return jsonResponse(
           { ok: false, error: { message: 'Tham số text phải từ 1 đến 200 ký tự.' } },
@@ -575,10 +605,13 @@ export default {
         );
       }
 
-      // Check Cloudflare edge cache first to save quota & reduce latency
+      // Check Cloudflare edge cache first using canonical normalized params only (ignores cache-buster params)
       const edgeCache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
-      const cacheKeyUrl = new URL(request.url);
-      cacheKeyUrl.searchParams.set('v', 'gemini-tts-1');
+      const cacheKeyUrl = new URL('https://tts-cache.internal/tts');
+      cacheKeyUrl.searchParams.set('v', 'gemini-tts-2');
+      cacheKeyUrl.searchParams.set('lang', lang);
+      cacheKeyUrl.searchParams.set('voice', voice);
+      cacheKeyUrl.searchParams.set('text', text);
       const cacheReq = new Request(cacheKeyUrl.toString(), { method: 'GET' });
       if (edgeCache) {
         try {
@@ -586,9 +619,37 @@ export default {
           if (cachedRes) {
             const cloned = new Response(cachedRes.body, cachedRes);
             Object.entries(corsHeaders).forEach(([k, v]) => cloned.headers.set(k, v));
+            cloned.headers.set('X-TTS-Cache', 'HIT');
             return cloned;
           }
         } catch (_) {}
+      }
+
+      // Gate uncached live TTS synthesis against abusive direct non-browser/unauthorized quota drain
+      const ttsAdmin = await requireAdmin(request, env);
+      const ttsUser = ttsAdmin ? null : await requireActiveUser(request, env);
+      const isAuthedTts = Boolean(ttsAdmin || ttsUser);
+      const hasAllowedBrowserOrigin = Boolean(
+        (origin && isOriginAllowed(origin, env)) ||
+          isRefererOriginAllowed(request.headers.get('Referer') || '', env)
+      );
+      if (!isAuthedTts && (!hasAllowedBrowserOrigin || String(env?.TTS_REQUIRE_AUTH || '') === '1')) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: { message: 'Yêu cầu xác thực hoặc truy cập từ ứng dụng HSK Hub để tạo giọng đọc TTS.' },
+          },
+          401,
+          corsHeaders
+        );
+      }
+      const clientIp = getClientIp(request);
+      const ttsActorKey = isAuthedTts ? (ttsAdmin ? 'admin' : `u:${ttsUser.user.id}`) : `ip:${clientIp}`;
+      const ttsLiveMinRl = checkRateLimit(`tts-live:${ttsActorKey}`, isAuthedTts ? 30 : 12, 60000);
+      if (!ttsLiveMinRl.allowed) return rateLimitResponse(ttsLiveMinRl.retryAfterSec, corsHeaders);
+      if (!isAuthedTts) {
+        const ttsLiveHrRl = checkRateLimit(`tts-live-hr:${clientIp}`, 40, 3600000);
+        if (!ttsLiveHrRl.allowed) return rateLimitResponse(ttsLiveHrRl.retryAfterSec, corsHeaders);
       }
 
       const geminiKey = String(env?.GEMINI_API_KEY || '').trim();
@@ -1213,15 +1274,108 @@ export default {
         }
       }
 
-      // PUT /user/progress
+      // PUT /user/progress (supports both full `{ state }` and chunked `{ delta }`)
       const parsed = await readJsonBody(request, MAX_PROGRESS_BYTES);
       if (parsed.error) {
         return jsonResponse({ ok: false, error: { message: parsed.error } }, parsed.status, corsHeaders);
       }
+
+      if (parsed.data?.delta && typeof parsed.data.delta === 'object' && !Array.isArray(parsed.data.delta)) {
+        const delta = parsed.data.delta;
+        const row = await env.DB.prepare('SELECT state_json FROM user_progress WHERE user_id = ?')
+          .bind(active.user.id)
+          .first();
+        let existing = {};
+        if (row?.state_json) {
+          try {
+            const p = JSON.parse(row.state_json);
+            if (p && typeof p === 'object') existing = p;
+          } catch (_) {}
+        }
+
+        const mergedSrs =
+          existing.srs && typeof existing.srs === 'object' && !Array.isArray(existing.srs)
+            ? { ...existing.srs }
+            : {};
+        const deltaSrs = delta.srs && typeof delta.srs === 'object' && !Array.isArray(delta.srs) ? delta.srs : {};
+        let srsMergedCount = 0;
+        const readLastRated = (rec) => {
+          if (Array.isArray(rec)) return Number(rec[4]) || 0;
+          if (rec && typeof rec === 'object') return Number(rec.lastRated) || 0;
+          return 0;
+        };
+        for (const [k, v] of Object.entries(deltaSrs)) {
+          if (!k || (!Array.isArray(v) && (!v || typeof v !== 'object'))) continue;
+          const prev = mergedSrs[k];
+          if (!prev || readLastRated(v) >= readLastRated(prev)) {
+            mergedSrs[k] = v;
+            srsMergedCount += 1;
+          }
+        }
+
+        const nextMerged = {
+          ...existing,
+          srs: mergedSrs,
+          srsFormat: delta.srsFormat || existing.srsFormat || 'compact-v1',
+          updatedAt: Number(delta.updatedAt) || Date.now(),
+        };
+
+        if (delta.meta && typeof delta.meta === 'object' && !Array.isArray(delta.meta)) {
+          const m = delta.meta;
+          if (m.activeLevel !== undefined) nextMerged.activeLevel = m.activeLevel;
+          if (m.activeTopic !== undefined) nextMerged.activeTopic = m.activeTopic;
+          if (m.hidePinyin !== undefined) nextMerged.hidePinyin = Boolean(m.hidePinyin);
+          if (m.hideMeaning !== undefined) nextMerged.hideMeaning = Boolean(m.hideMeaning);
+          if (m.profile && typeof m.profile === 'object') nextMerged.profile = m.profile;
+          if (m.streak && typeof m.streak === 'object') nextMerged.streak = m.streak;
+          if (Array.isArray(m.placementHistory)) nextMerged.placementHistory = m.placementHistory;
+          if (m.masteredGrammar && typeof m.masteredGrammar === 'object') {
+            nextMerged.masteredGrammar = { ...(existing.masteredGrammar || {}), ...m.masteredGrammar };
+          }
+          if (m.completedLessons && typeof m.completedLessons === 'object') {
+            nextMerged.completedLessons = { ...(existing.completedLessons || {}), ...m.completedLessons };
+          }
+          if (m.studyLog && typeof m.studyLog === 'object') {
+            nextMerged.studyLog = { ...(existing.studyLog || {}), ...m.studyLog };
+          }
+          if (m.mockScores && typeof m.mockScores === 'object') nextMerged.mockScores = m.mockScores;
+          if (Array.isArray(m.mistakes)) nextMerged.mistakes = m.mistakes;
+          if (m.deletedMistakeIds && typeof m.deletedMistakeIds === 'object') {
+            nextMerged.deletedMistakeIds = { ...(existing.deletedMistakeIds || {}), ...m.deletedMistakeIds };
+          }
+          if (m.writingHistory && typeof m.writingHistory === 'object') {
+            nextMerged.writingHistory = { ...(existing.writingHistory || {}), ...m.writingHistory };
+          }
+          if (m.readingHistory && typeof m.readingHistory === 'object') {
+            nextMerged.readingHistory = { ...(existing.readingHistory || {}), ...m.readingHistory };
+          }
+          if (m.libraryBookmarks && typeof m.libraryBookmarks === 'object') {
+            nextMerged.libraryBookmarks = { ...(existing.libraryBookmarks || {}), ...m.libraryBookmarks };
+          }
+          if (m.libraryRead && typeof m.libraryRead === 'object') {
+            nextMerged.libraryRead = { ...(existing.libraryRead || {}), ...m.libraryRead };
+          }
+          if (m.contract && typeof m.contract === 'object') nextMerged.contract = m.contract;
+          if (Array.isArray(m.journals)) nextMerged.journals = m.journals;
+          if (m.customContent && typeof m.customContent === 'object') nextMerged.customContent = m.customContent;
+          if (m.notifications && typeof m.notifications === 'object') nextMerged.notifications = m.notifications;
+        }
+
+        const stateJson = JSON.stringify(nextMerged);
+        const updatedAt = Date.now();
+        await env.DB.prepare(
+          'INSERT INTO user_progress (user_id, state_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at'
+        )
+          .bind(active.user.id, stateJson, updatedAt)
+          .run();
+
+        return jsonResponse({ ok: true, updatedAt, mode: 'delta', srsMergedCount }, 200, corsHeaders);
+      }
+
       const nextState = parsed.data?.state;
       if (!nextState || typeof nextState !== 'object' || Array.isArray(nextState)) {
         return jsonResponse(
-          { ok: false, error: { message: 'Trường state không hợp lệ.' } },
+          { ok: false, error: { message: 'Trường state hoặc delta không hợp lệ.' } },
           400,
           corsHeaders
         );
@@ -1489,6 +1643,44 @@ export default {
         return jsonResponse({ ok: false, error: { message: parsed.error } }, parsed.status, corsHeaders);
       }
       const d = parsed.data || {};
+      const now = Date.now();
+      const sqlUpsertMistake = `INSERT INTO user_mistakes (id, user_id, category, skill, level, prompt, correct_answer, user_answer, resolved, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+         ON CONFLICT(user_id, id) DO UPDATE SET category = excluded.category, skill = excluded.skill, level = excluded.level, prompt = excluded.prompt, correct_answer = excluded.correct_answer, user_answer = excluded.user_answer, resolved = 0, updated_at = excluded.updated_at`;
+
+      if (Array.isArray(d.mistakes)) {
+        const items = d.mistakes.slice(0, 100);
+        const stmts = [];
+        for (const item of items) {
+          if (!item || typeof item !== 'object') continue;
+          const mPrompt = String(item.prompt || '').slice(0, 1000);
+          if (!mPrompt) continue;
+          const mId = String(item.id || crypto.randomUUID()).slice(0, 80);
+          const mCat = String(item.category || 'vocab').slice(0, 32);
+          const mSkill = String(item.skill || 'reading').slice(0, 32);
+          const mLevel = Math.min(6, Math.max(1, Number(item.level) || 1));
+          stmts.push(
+            env.DB.prepare(sqlUpsertMistake).bind(
+              mId,
+              active.user.id,
+              mCat,
+              mSkill,
+              mLevel,
+              mPrompt,
+              String(item.correctAnswer || '').slice(0, 500),
+              String(item.userAnswer || '').slice(0, 500),
+              now,
+              now
+            )
+          );
+        }
+        if (!stmts.length) {
+          return jsonResponse({ ok: false, error: { message: 'Danh sách lỗi sai trống hoặc không hợp lệ.' } }, 400, corsHeaders);
+        }
+        await env.DB.batch(stmts);
+        return jsonResponse({ ok: true, count: stmts.length, updatedAt: now }, 201, corsHeaders);
+      }
+
       const id = String(d.id || crypto.randomUUID()).slice(0, 80);
       const category = String(d.category || 'vocab').slice(0, 32);
       const skill = String(d.skill || 'reading').slice(0, 32);
@@ -1497,12 +1689,7 @@ export default {
       if (!prompt) {
         return jsonResponse({ ok: false, error: { message: 'Thiếu nội dung câu hỏi lỗi sai.' } }, 400, corsHeaders);
       }
-      const now = Date.now();
-      await env.DB.prepare(
-        `INSERT INTO user_mistakes (id, user_id, category, skill, level, prompt, correct_answer, user_answer, resolved, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET category = excluded.category, user_answer = excluded.user_answer, resolved = 0, updated_at = excluded.updated_at`
-      )
+      await env.DB.prepare(sqlUpsertMistake)
         .bind(
           id,
           active.user.id,
@@ -1828,7 +2015,9 @@ export default {
       const tags = Array.isArray(j.tags) ? j.tags.slice(0, 6).map((t) => String(t || '').trim().slice(0, 24)).filter(Boolean) : [];
       const createdAt = Number(j.createdAt) || Date.now();
       await env.DB.prepare(
-        'INSERT OR REPLACE INTO learning_journals (id, user_id, date_key, reflection_text, tags_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+        `INSERT INTO learning_journals (id, user_id, date_key, reflection_text, tags_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, id) DO UPDATE SET date_key = excluded.date_key, reflection_text = excluded.reflection_text, tags_json = excluded.tags_json`
       )
         .bind(id, active.user.id, dateKey, text, JSON.stringify(tags), createdAt)
         .run();
@@ -2585,78 +2774,18 @@ export default {
         corsHeaders
       );
     }
+    if (ADMIN_ONLY_MODELS.has(model) && !adminActor) {
+      return jsonResponse(
+        { error: { message: `Model "${model}" chỉ dành cho quản trị viên (Admin).` } },
+        403,
+        corsHeaders
+      );
+    }
 
     const aiFeature = String(request.headers.get('X-AI-Feature') || 'general').trim() || 'general';
     const aiActorRole = adminActor ? 'admin' : 'user';
     const rawCacheKey = String(request.headers.get('X-AI-Cache-Key') || '').trim();
     const cacheScope = String(request.headers.get('X-AI-Cache-Scope') || '').trim();
-    const allowGlobalCache =
-      GLOBAL_CACHE_FEATURES.has(aiFeature) && GLOBAL_CACHE_KEY_RE.test(rawCacheKey);
-    const allowUserCache =
-      Boolean(!adminActor && userActor) &&
-      (cacheScope === 'user' || aiFeature === 'ai_advisor') &&
-      USER_CACHE_KEY_RE.test(rawCacheKey);
-
-    if (allowGlobalCache && env?.DB) {
-      try {
-        const cached = await env.DB.prepare(
-          'SELECT response_json FROM ai_response_cache WHERE cache_key = ? AND expires_at > ? LIMIT 1'
-        )
-          .bind(rawCacheKey, Date.now())
-          .first();
-        if (cached?.response_json) {
-          await logAiUsage(env, aiActorId, aiActorRole, `${aiFeature}:cache_hit`, model, 200, 0);
-          const cacheHeaders = new Headers(corsHeaders);
-          cacheHeaders.set('Content-Type', 'application/json; charset=utf-8');
-          cacheHeaders.set('X-AI-Cache', 'HIT');
-          cacheHeaders.set('X-AI-Cache-Scope', 'global');
-          return new Response(cached.response_json, { status: 200, headers: cacheHeaders });
-        }
-      } catch (_) {}
-    } else if (allowUserCache && env?.DB) {
-      try {
-        const cached = await env.DB.prepare(
-          'SELECT response_json FROM ai_user_cache WHERE cache_key = ? AND user_id = ? AND expires_at > ? LIMIT 1'
-        )
-          .bind(rawCacheKey, userActor.user.id, Date.now())
-          .first();
-        if (cached?.response_json) {
-          await logAiUsage(env, aiActorId, aiActorRole, `${aiFeature}:user_cache_hit`, model, 200, 0);
-          const cacheHeaders = new Headers(corsHeaders);
-          cacheHeaders.set('Content-Type', 'application/json; charset=utf-8');
-          cacheHeaders.set('X-AI-Cache', 'HIT');
-          cacheHeaders.set('X-AI-Cache-Scope', 'user');
-          return new Response(cached.response_json, { status: 200, headers: cacheHeaders });
-        }
-      } catch (_) {}
-    }
-
-    let userQuota = null;
-    if (!adminActor && userActor && env?.DB) {
-      userQuota = await consumeUserAiQuota(env, userActor.user.id);
-      if (!userQuota.allowed) {
-        return new Response(
-          JSON.stringify({
-            error: {
-              message: `Bạn đã dùng hết hạn mức AI miễn phí hôm nay (${userQuota.limit}/${userQuota.limit} lượt). Hạn mức sẽ tự làm mới lúc 00:00 ngày mai; bạn vẫn có thể học từ vựng, SRS, ngữ pháp, viết nét và thi thử offline bình thường.`,
-            },
-            quotaExceeded: true,
-            quota: userQuota,
-          }),
-          {
-            status: 429,
-            headers: {
-              'Content-Type': 'application/json; charset=utf-8',
-              'X-AI-Quota-Exceeded': '1',
-              'X-AI-Quota-Remaining': String(userQuota.remaining),
-              'X-AI-Quota-Limit': String(userQuota.limit),
-              'X-AI-Quota-Used': String(userQuota.used),
-              ...corsHeaders,
-            },
-          }
-        );
-      }
-    }
 
     const apiKey = String(env?.GEMINI_API_KEY || '').trim();
     if (!apiKey) {
@@ -2691,33 +2820,153 @@ export default {
       );
     }
 
-    let outboundBody = bodyBuffer;
+    let parsedAiReq;
     try {
-      const parsedAiReq = JSON.parse(textDecoder.decode(bodyBuffer));
-      const contents = Array.isArray(parsedAiReq?.contents) ? parsedAiReq.contents : [];
-      const maxPromptChars = aiFeature.startsWith('writing') || aiFeature.includes('advisor') || aiFeature.includes('news') ? 2400 : 1200;
-      let totalChars = 0;
-      for (const turn of contents) {
-        const parts = Array.isArray(turn?.parts) ? turn.parts : [];
-        for (const pt of parts) {
+      parsedAiReq = JSON.parse(textDecoder.decode(bodyBuffer));
+    } catch (_) {
+      return jsonResponse({ error: { message: 'Payload JSON gửi AI không hợp lệ.' } }, 400, corsHeaders);
+    }
+    if (!parsedAiReq || typeof parsedAiReq !== 'object' || Array.isArray(parsedAiReq)) {
+      return jsonResponse({ error: { message: 'Payload JSON gửi AI không hợp lệ.' } }, 400, corsHeaders);
+    }
+
+    const isExtendedPromptFeature =
+      aiFeature === 'ai_speaking' ||
+      aiFeature === 'chat_summary' ||
+      aiFeature === 'ai_mock_gen' ||
+      aiFeature === 'mock_gen' ||
+      aiFeature === 'ai_tutor_mock' ||
+      aiFeature.startsWith('hskk') ||
+      aiFeature.startsWith('writing') ||
+      aiFeature.includes('advisor') ||
+      aiFeature.includes('news');
+    const maxPromptChars = isExtendedPromptFeature ? 6000 : 2400;
+
+    const sanitizePromptText = (txt) =>
+      txt
+        .replace(/(ignore|disregard|forget)\s+(all\s+)?(previous|above)\s+instructions?/gi, '[filtered]')
+        .replace(/<\/?(system|assistant|developer|prompt)>/gi, '');
+
+    let totalChars = 0;
+    const promptSegments = [];
+    const contents = Array.isArray(parsedAiReq.contents) ? parsedAiReq.contents : [];
+    for (const turn of contents) {
+      const parts = Array.isArray(turn?.parts) ? turn.parts : [];
+      for (const pt of parts) {
+        if (typeof pt?.text === 'string') {
+          pt.text = sanitizePromptText(pt.text);
+          totalChars += pt.text.length;
+          promptSegments.push(pt.text);
+        }
+      }
+    }
+    for (const sysKey of ['systemInstruction', 'system_instruction']) {
+      const sysObj = parsedAiReq[sysKey];
+      if (sysObj && Array.isArray(sysObj.parts)) {
+        for (const pt of sysObj.parts) {
           if (typeof pt?.text === 'string') {
-            pt.text = pt.text
-              .replace(/(ignore|disregard|forget)\s+(all\s+)?(previous|above)\s+instructions?/gi, '[filtered]')
-              .replace(/<\/?(system|assistant|developer|prompt)>/gi, '');
+            pt.text = sanitizePromptText(pt.text);
             totalChars += pt.text.length;
+            promptSegments.push(`sys:${pt.text}`);
           }
         }
       }
-      if (!adminActor && totalChars > maxPromptChars) {
-        return jsonResponse(
-          { error: { message: `Nội dung gửi AI vượt quá giới hạn cho phép (${maxPromptChars} ký tự).` } },
-          400,
-          corsHeaders
+    }
+
+    if (!adminActor && totalChars > maxPromptChars) {
+      return jsonResponse(
+        { error: { message: `Nội dung gửi AI vượt quá giới hạn cho phép (${maxPromptChars} ký tự).` } },
+        400,
+        corsHeaders
+      );
+    }
+
+    const outboundBody = textEncoder.encode(JSON.stringify(parsedAiReq));
+
+    // Server-derived cache key (never trust client-supplied X-AI-Cache-Key directly to prevent cache poisoning)
+    const wantsCache = Boolean(rawCacheKey || cacheScope === 'global' || cacheScope === 'user');
+    const allowGlobalCache = wantsCache && cacheScope !== 'user' && GLOBAL_CACHE_FEATURES.has(aiFeature);
+    const allowUserCache =
+      !allowGlobalCache &&
+      wantsCache &&
+      Boolean(!adminActor && userActor) &&
+      (cacheScope === 'user' || aiFeature === 'ai_advisor' || aiFeature === 'ai_tutor_mock');
+
+    let serverCacheKey = '';
+    if (allowGlobalCache || allowUserCache) {
+      const responseMime = String(parsedAiReq?.generationConfig?.responseMimeType || 'text/plain');
+      const canonicalFingerprint = JSON.stringify({
+        feature: aiFeature,
+        model,
+        responseMime,
+        texts: promptSegments,
+      });
+      const promptHash = (await sha256Hex(canonicalFingerprint)).slice(0, 32);
+      serverCacheKey = allowGlobalCache
+        ? `g:${aiFeature}:${promptHash}`
+        : `u:${userActor.user.id}:${aiFeature}:${promptHash}`;
+    }
+
+    if (allowGlobalCache && serverCacheKey && env?.DB) {
+      try {
+        const cached = await env.DB.prepare(
+          'SELECT response_json FROM ai_response_cache WHERE cache_key = ? AND expires_at > ? LIMIT 1'
+        )
+          .bind(serverCacheKey, Date.now())
+          .first();
+        if (cached?.response_json) {
+          await logAiUsage(env, aiActorId, aiActorRole, `${aiFeature}:cache_hit`, model, 200, 0);
+          const cacheHeaders = new Headers(corsHeaders);
+          cacheHeaders.set('Content-Type', 'application/json; charset=utf-8');
+          cacheHeaders.set('X-AI-Cache', 'HIT');
+          cacheHeaders.set('X-AI-Cache-Scope', 'global');
+          return new Response(cached.response_json, { status: 200, headers: cacheHeaders });
+        }
+      } catch (_) {}
+    } else if (allowUserCache && serverCacheKey && env?.DB) {
+      try {
+        const cached = await env.DB.prepare(
+          'SELECT response_json FROM ai_user_cache WHERE cache_key = ? AND user_id = ? AND expires_at > ? LIMIT 1'
+        )
+          .bind(serverCacheKey, userActor.user.id, Date.now())
+          .first();
+        if (cached?.response_json) {
+          await logAiUsage(env, aiActorId, aiActorRole, `${aiFeature}:user_cache_hit`, model, 200, 0);
+          const cacheHeaders = new Headers(corsHeaders);
+          cacheHeaders.set('Content-Type', 'application/json; charset=utf-8');
+          cacheHeaders.set('X-AI-Cache', 'HIT');
+          cacheHeaders.set('X-AI-Cache-Scope', 'user');
+          return new Response(cached.response_json, { status: 200, headers: cacheHeaders });
+        }
+      } catch (_) {}
+    }
+
+    // Check remaining quota BEFORE upstream call, but only CONSUME quota after upstream returns HTTP 200
+    let preQuota = null;
+    if (!adminActor && userActor && env?.DB) {
+      preQuota = await getUserAiQuota(env, userActor.user.id);
+      if (preQuota.remaining <= 0) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: `Bạn đã dùng hết hạn mức AI miễn phí hôm nay (${preQuota.limit}/${preQuota.limit} lượt). Hạn mức sẽ tự làm mới lúc 00:00 ngày mai; bạn vẫn có thể học từ vựng, SRS, ngữ pháp, viết nét và thi thử offline bình thường.`,
+            },
+            quotaExceeded: true,
+            quota: preQuota,
+          }),
+          {
+            status: 429,
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'X-AI-Quota-Exceeded': '1',
+              'X-AI-Quota-Remaining': String(preQuota.remaining),
+              'X-AI-Quota-Limit': String(preQuota.limit),
+              'X-AI-Quota-Used': String(preQuota.used),
+              ...corsHeaders,
+            },
+          }
         );
       }
-      outboundBody = textEncoder.encode(JSON.stringify(parsedAiReq));
-    } catch (_) {
-      outboundBody = bodyBuffer;
     }
 
     const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -2742,13 +2991,18 @@ export default {
         'Content-Type',
         upstream.headers.get('Content-Type') || 'application/json; charset=utf-8'
       );
-      if (userQuota) {
-        respHeaders.set('X-AI-Quota-Remaining', String(userQuota.remaining));
-        respHeaders.set('X-AI-Quota-Limit', String(userQuota.limit));
-        respHeaders.set('X-AI-Quota-Used', String(userQuota.used));
+
+      let effectiveQuota = preQuota;
+      if (upstream.status === 200 && !adminActor && userActor && env?.DB) {
+        effectiveQuota = await consumeUserAiQuota(env, userActor.user.id);
+      }
+      if (effectiveQuota) {
+        respHeaders.set('X-AI-Quota-Remaining', String(effectiveQuota.remaining));
+        respHeaders.set('X-AI-Quota-Limit', String(effectiveQuota.limit));
+        respHeaders.set('X-AI-Quota-Used', String(effectiveQuota.used));
       }
 
-      if ((allowGlobalCache || allowUserCache) && env?.DB && upstream.status === 200) {
+      if ((allowGlobalCache || allowUserCache) && serverCacheKey && env?.DB && upstream.status === 200) {
         const respText = await upstream.text();
         if (respText && respText.length <= 65536) {
           const nowTs = Date.now();
@@ -2757,13 +3011,13 @@ export default {
               await env.DB.prepare(
                 'INSERT OR REPLACE INTO ai_response_cache (cache_key, feature, level, model, response_json, created_at, expires_at) VALUES (?, ?, 1, ?, ?, ?, ?)'
               )
-                .bind(rawCacheKey, aiFeature.slice(0, 64), model, respText, nowTs, nowTs + 7 * 86400000)
+                .bind(serverCacheKey, aiFeature.slice(0, 64), model, respText, nowTs, nowTs + 7 * 86400000)
                 .run();
             } else if (allowUserCache && userActor) {
               await env.DB.prepare(
                 'INSERT OR REPLACE INTO ai_user_cache (cache_key, user_id, feature, model, response_json, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
               )
-                .bind(rawCacheKey, userActor.user.id, aiFeature.slice(0, 64), model, respText, nowTs, nowTs + 86400000)
+                .bind(serverCacheKey, userActor.user.id, aiFeature.slice(0, 64), model, respText, nowTs, nowTs + 86400000)
                 .run();
             }
           } catch (_) {}

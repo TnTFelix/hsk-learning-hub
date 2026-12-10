@@ -10,9 +10,15 @@
   const DataLoader = globalThis.HSKDataLoader || null;
   const PlatformUI = globalThis.HSKPlatformUI || null;
   const AiSvc = globalThis.HSKAiService || null;
+  const HanziLookup = globalThis.HSKHanziLookup || null;
   if (!Core || !AudioSvc) {
     throw new Error('Thiếu module lõi (HSKCore / HSKAudio). Vui lòng tải lại trang.');
   }
+
+  let lookupDictIndex = HanziLookup ? HanziLookup.createDictionaryIndex() : null;
+  let fullLookupWarmed = false;
+  let fullLookupWarmPromise = null;
+  let lastGlobalLookupTrigger = null;
 
   const STATE_KEY = 'hsk_hub_state_v1';
   const GUEST_STATE_KEY = 'hsk_hub_state_guest_v1';
@@ -22,10 +28,15 @@
   const ADMIN_SESSION_KEY = 'hsk_hub_admin_session_v1';
   const USER_SESSION_KEY = 'hsk_hub_user_session_v1';
   const THEME_KEY = 'hsk_hub_theme_v1';
+  const IMPORTED_EXAMS_KEY = 'hsk_hub_imported_exams_v1';
+  const EXAM_DRAFT_KEY = 'hsk_hub_active_exam_draft_v1';
   const FONT_SCALES = ['normal', 'large', 'xlarge', 'hanzi-large'];
   let activeAiRole = 'partner';
   let authOverlayRequested = false;
   let onboardingStep = 1;
+  let onboardingChoice = { startTarget: 'learn', level: 1 };
+  let importedExamsCache = null;
+  let activeExamDraftCache = null;
   let lastFocusBeforeDisplayModal = null;
   let lastFocusBeforeAuthModal = null;
   let isGuestMode = (() => {
@@ -81,9 +92,25 @@
   let activeTab = 'dashboard';
   let activeSkillTab = 'listening';
   let activeMistakeFilter = 'all';
+  let mockRoomMode = 'hsk';
+  let activeHskkTier = 'so';
+  let activeHskkExam = null;
+  let hskkMediaRecorder = null;
+  let hskkMediaStream = null;
+  let hskkSpeechRec = null;
+  let hskkAudioChunks = [];
+  let hskkRecordingQid = null;
   let fcSpeed = 1.0;
   let fcDeck = [];
   let fcIndex = 0;
+  let fcSessionRelearnIds = [];
+  let fcQueueMeta = { dueReviewCount: 0, newAvailableCount: 0, newQuotaRemaining: 0, dailyNewLimit: 15 };
+  let fcPracticeView = 'flashcard';
+  let fcPyBatchSize = 10;
+  let fcPyStrictTone = false;
+  let fcPyBatch = [];
+  let fcPyState = {};
+  let fcPySrsSaved = false;
 
   let hwWord = null;
   let hwChars = [];
@@ -529,7 +556,19 @@
       if (!skipCloudSync) {
         state.updatedAt = Date.now();
       }
-      localStorage.setItem(getActiveStateKey(), JSON.stringify(state));
+      const activeKey = getActiveStateKey();
+      const idbPromise = DataLoader?.idbUserSet?.(activeKey, state);
+      let lsSaved = false;
+      try {
+        const serialized = JSON.stringify(state);
+        if (serialized.length <= 950000) {
+          localStorage.setItem(activeKey, serialized);
+          lsSaved = true;
+        }
+      } catch (_) {}
+      if (!idbPromise && !lsSaved) {
+        showToast('Không thể lưu dữ liệu vào trình duyệt (bộ nhớ đầy).', 'error');
+      }
       if (!skipCloudSync && userSession?.token && userSession?.user?.role !== 'admin') {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           DataLoader?.enqueuePendingSync({
@@ -543,8 +582,48 @@
         }
       }
     } catch (e) {
-      showToast('Không thể lưu dữ liệu vào trình duyệt (bộ nhớ đầy).', 'error');
+      showToast('Không thể lưu dữ liệu vào trình duyệt.', 'error');
     }
+  }
+
+  async function hydrateUserStorageFromIdb() {
+    if (!DataLoader?.idbUserGet) return;
+    const activeKey = getActiveStateKey();
+    try {
+      const idbState = await DataLoader.idbUserGet(activeKey);
+      if (idbState && typeof idbState === 'object') {
+        const normIdb = normalizeStateObject(idbState);
+        const idbTs = Number(normIdb.updatedAt) || 0;
+        const curTs = Number(state?.updatedAt) || 0;
+        if (idbTs > curTs || (!hasMeaningfulProgress(state) && hasMeaningfulProgress(normIdb))) {
+          state = normIdb;
+        }
+      } else if (hasMeaningfulProgress(state)) {
+        await DataLoader.idbUserSet(activeKey, state);
+      }
+    } catch (_) {}
+
+    try {
+      const idbExams = await DataLoader.idbUserGet(IMPORTED_EXAMS_KEY);
+      if (idbExams && typeof idbExams === 'object') {
+        importedExamsCache = idbExams;
+      } else {
+        const legacyExams = loadImportedExamsMap();
+        if (Object.keys(legacyExams).length > 0) {
+          importedExamsCache = legacyExams;
+          await DataLoader.idbUserSet(IMPORTED_EXAMS_KEY, legacyExams);
+        } else {
+          importedExamsCache = {};
+        }
+      }
+    } catch (_) {}
+
+    try {
+      const idbDraft = await DataLoader.idbUserGet(EXAM_DRAFT_KEY);
+      if (idbDraft && typeof idbDraft === 'object') {
+        activeExamDraftCache = idbDraft;
+      }
+    } catch (_) {}
   }
 
   function hasMeaningfulProgress(st) {
@@ -669,17 +748,18 @@
   function loadA11yPrefs() {
     try {
       const raw = localStorage.getItem(A11Y_PREFS_KEY);
-      if (!raw) return { fontScale: 'normal', simpleMode: false, ageGroup: 'beginner' };
+      if (!raw) return { fontScale: 'normal', simpleMode: false, toneColors: true, ageGroup: 'beginner' };
       const parsed = JSON.parse(raw);
       return {
         fontScale: FONT_SCALES.includes(parsed?.fontScale) ? parsed.fontScale : 'normal',
         simpleMode: Boolean(parsed?.simpleMode),
+        toneColors: typeof parsed?.toneColors === 'boolean' ? parsed.toneColors : true,
         ageGroup: ['beginner', 'student', 'exam', 'senior_work'].includes(parsed?.ageGroup)
           ? parsed.ageGroup
           : 'beginner',
       };
     } catch (_) {
-      return { fontScale: 'normal', simpleMode: false, ageGroup: 'beginner' };
+      return { fontScale: 'normal', simpleMode: false, toneColors: true, ageGroup: 'beginner' };
     }
   }
 
@@ -689,19 +769,31 @@
     } catch (_) {}
   }
 
+  function renderTonePinyinHtml(rawPinyin) {
+    if (!rawPinyin) return '';
+    if (globalThis.HSKCurriculum && typeof globalThis.HSKCurriculum.formatToneColoredPinyin === 'function') {
+      return globalThis.HSKCurriculum.formatToneColoredPinyin(rawPinyin, escapeHtml);
+    }
+    return escapeHtml(rawPinyin);
+  }
+
   function applyAccessibilityUI(syncFromProfile = false) {
     const saved = loadA11yPrefs();
     const prof = state.profile || {};
     const fontScale = syncFromProfile && FONT_SCALES.includes(prof.fontScale) ? prof.fontScale : saved.fontScale;
     const simpleMode = syncFromProfile && typeof prof.simpleMode === 'boolean' ? prof.simpleMode : saved.simpleMode;
+    const toneColors =
+      syncFromProfile && typeof prof.toneColors === 'boolean' ? prof.toneColors : saved.toneColors;
     const ageGroup = syncFromProfile && prof.ageGroup ? prof.ageGroup : saved.ageGroup;
 
     document.documentElement.dataset.fontScale = fontScale;
     document.body.classList.toggle('mode-simple', Boolean(simpleMode));
+    document.body.classList.toggle('tone-colors-on', toneColors !== false);
 
     if (state.profile) {
       state.profile.fontScale = fontScale;
       state.profile.simpleMode = Boolean(simpleMode);
+      state.profile.toneColors = toneColors !== false;
       state.profile.ageGroup = ageGroup;
     }
 
@@ -712,6 +804,7 @@
     });
 
     if ($('toggle-simple-mode')) $('toggle-simple-mode').checked = Boolean(simpleMode);
+    if ($('toggle-tone-colors')) $('toggle-tone-colors').checked = toneColors !== false;
     if ($('ob-simple-mode-checkbox')) $('ob-simple-mode-checkbox').checked = Boolean(simpleMode);
     if ($('select-age-group')) $('select-age-group').value = ageGroup;
 
@@ -747,6 +840,7 @@
     const next = {
       fontScale: FONT_SCALES.includes(patch.fontScale) ? patch.fontScale : cur.fontScale,
       simpleMode: typeof patch.simpleMode === 'boolean' ? patch.simpleMode : cur.simpleMode,
+      toneColors: typeof patch.toneColors === 'boolean' ? patch.toneColors : cur.toneColors,
       ageGroup: ['beginner', 'student', 'exam', 'senior_work'].includes(patch.ageGroup)
         ? patch.ageGroup
         : cur.ageGroup,
@@ -755,6 +849,7 @@
     if (state.profile) {
       state.profile.fontScale = next.fontScale;
       state.profile.simpleMode = next.simpleMode;
+      state.profile.toneColors = next.toneColors;
       state.profile.ageGroup = next.ageGroup;
       state.profile.updatedAt = Date.now();
     }
@@ -1128,6 +1223,13 @@
     authOverlayRequested = false;
     setGuestMode(true);
     state = loadState();
+    state.profile = {
+      ...(state.profile || Core.getDefaultProfile()),
+      onboardingCompleted: true,
+      updatedAt: Date.now(),
+    };
+    saveState(true);
+    applyAuthGate();
     applyRoleUI();
     applyAuthUI();
     applyAccessibilityUI(true);
@@ -1359,20 +1461,31 @@
     if (!proxyUrl) return false;
     updateSyncStatusLabel('Đang lưu lên đám mây...');
     try {
-      const syncState = prepareCloudSyncPayload(state);
-      const res = await fetch(`${proxyUrl}/user/progress`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${userSession.token}`,
-        },
-        body: JSON.stringify({ state: syncState }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.ok) {
-        throw new Error(data?.error?.message || 'Không thể đồng bộ tiến độ.');
+      const legacyMap = getLegacyIdMap();
+      const sinceTs = Number(lastCloudSyncAt) || 0;
+      const chunks =
+        typeof Core.chunkCloudSyncDeltaPayloads === 'function'
+          ? Core.chunkCloudSyncDeltaPayloads(state, sinceTs, legacyMap, 180000)
+          : [{ srs: {}, meta: prepareCloudSyncPayload(state) }];
+
+      let latestUpdatedAt = Date.now();
+      for (let idx = 0; idx < chunks.length; idx += 1) {
+        const res = await fetch(`${proxyUrl}/user/progress`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userSession.token}`,
+          },
+          body: JSON.stringify({ delta: chunks[idx] }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error?.message || 'Không thể đồng bộ tiến độ.');
+        }
+        if (data.updatedAt) latestUpdatedAt = data.updatedAt;
       }
-      lastCloudSyncAt = data.updatedAt || Date.now();
+
+      lastCloudSyncAt = latestUpdatedAt;
       const timeStr = new Date(lastCloudSyncAt).toLocaleTimeString('vi-VN', {
         hour: '2-digit',
         minute: '2-digit',
@@ -1381,10 +1494,22 @@
       if (!silent) showToast('Đã đồng bộ tiến độ học lên đám mây!', 'success');
       return true;
     } catch (err) {
+      if (isUserLoggedIn()) {
+        DataLoader?.enqueuePendingSync?.({
+          type: 'progress_sync',
+          updatedAt: Date.now(),
+          level: state.activeLevel,
+        });
+      }
       updateSyncStatusLabel('Chưa đồng bộ được (sẽ thử lại sau)');
       if (!silent) showToast(`Đồng bộ thất bại: ${err.message}`, 'error');
       return false;
     }
+  }
+
+  async function syncCloudProgressSafely() {
+    if (!isUserLoggedIn()) return false;
+    return pullCloudProgress({ uploadLocalIfCloudEmpty: true });
   }
 
   async function pullCloudProgress(opts = {}) {
@@ -1550,6 +1675,7 @@
         user: data.user,
       });
       state = loadState();
+      await hydrateUserStorageFromIdb();
       applyRoleUI();
       applyAuthUI();
       applyAccessibilityUI(true);
@@ -2272,7 +2398,7 @@
       showToast('Vui lòng đăng nhập để xuất sao lưu cá nhân.', 'warning');
       return;
     }
-    const clean = Core.prepareCloudSyncPayload(state, HSK_LEGACY_VOCAB_ID_MAP);
+    const clean = Core.prepareCloudSyncPayload(state, getLegacyIdMap());
     const payload = {
       app: 'HSK Learning & Practice Hub',
       schemaVersion: 3,
@@ -2469,6 +2595,187 @@
     } catch (_) {}
   }
 
+  async function ensureFullLookupDictWarmed() {
+    if (!HanziLookup || !lookupDictIndex || fullLookupWarmed) return;
+    if (fullLookupWarmPromise) return fullLookupWarmPromise;
+    fullLookupWarmPromise = (async () => {
+      for (let lvl = 1; lvl <= 6; lvl += 1) {
+        try {
+          await DataLoader?.ensureLevelPack?.(lvl).catch(() => null);
+          const d = getLevelData(lvl);
+          if (d?.vocab?.length) HanziLookup.addVocabToIndex(lookupDictIndex, d.vocab, lvl);
+        } catch (_) {}
+      }
+      fullLookupWarmed = true;
+    })();
+    return fullLookupWarmPromise;
+  }
+
+  function renderTappableHanziHtml(text, extraVocabList = null) {
+    const raw = String(text || '');
+    if (!raw || !HanziLookup || !lookupDictIndex) return escapeHtml(raw);
+    const activeData = getLevelData(state.activeLevel);
+    if (activeData?.vocab?.length) {
+      HanziLookup.addVocabToIndex(lookupDictIndex, activeData.vocab, state.activeLevel);
+    }
+    if (Array.isArray(extraVocabList) && extraVocabList.length) {
+      HanziLookup.addVocabToIndex(lookupDictIndex, extraVocabList, state.activeLevel);
+    }
+    return HanziLookup.renderTappableHtml(raw, lookupDictIndex, escapeHtml);
+  }
+
+  function renderRadicalBreakdownHtml(hanzi, vocabEntry = null, liveStrokeCount = null) {
+    if (!HanziLookup || !hanzi) return '';
+    const vocabPool = lookupDictIndex?.allVocab?.length
+      ? lookupDictIndex.allVocab
+      : getLevelData(state.activeLevel).vocab || [];
+    const analysis = HanziLookup.analyzeWordRadicals(hanzi, vocabEntry, vocabPool);
+    if (!analysis?.chars?.length) return '';
+
+    const cardsHtml = analysis.chars
+      .map((c, idx) => {
+        const strokesNum = idx === 0 && Number(liveStrokeCount) > 0 ? Number(liveStrokeCount) : c.strokes;
+        const strokesLabel = strokesNum ? `${strokesNum} nét` : 'Nhiều nét';
+        return `
+          <div class="radical-char-card">
+            <span class="radical-glyph-badge" lang="zh-Hans" title="Bộ thủ ${escapeHtml(c.radicalNameVi)}">${escapeHtml(c.radical)}</span>
+            <div class="radical-char-body">
+              <div class="radical-char-title">
+                <strong lang="zh-Hans">${escapeHtml(c.char)}</strong>
+                <span class="pill-badge">Bộ ${escapeHtml(c.radicalNameVi)} (${escapeHtml(c.radical)})</span>
+                <span class="pill-badge">${escapeHtml(strokesLabel)}</span>
+              </div>
+              <div><strong>Cấu tạo:</strong> ${escapeHtml(c.components)}</div>
+              ${c.mnemonic ? `<p class="radical-mnemonic">${escapeHtml(c.mnemonic)}</p>` : ''}
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    const primary = analysis.chars[0];
+    const sameHtml = analysis.sameRadicalWords?.length
+      ? `
+        <div class="same-radical-section">
+          <span class="same-radical-label">Từ HSK cùng bộ ${escapeHtml(primary.radicalNameVi)} (${escapeHtml(primary.radical)}):</span>
+          <div class="same-radical-list">
+            ${analysis.sameRadicalWords
+              .map(
+                (w) => `
+                <button type="button" class="same-radical-pill" data-same-radical-word="${escapeHtml(w.hanzi)}" data-same-radical-id="${escapeHtml(w.id || '')}" title="${escapeHtml(w.meaning)}">
+                  <span lang="zh-Hans"><strong>${escapeHtml(w.hanzi)}</strong></span>
+                  <span class="muted-meta">${escapeHtml(w.pinyin || '')}</span>
+                </button>`
+              )
+              .join('')}
+          </div>
+        </div>`
+      : '';
+
+    return `
+      <div class="radical-panel-card">
+        <div class="radical-panel-header">
+          <span>Chiết tự &amp; Bộ thủ (Offline)</span>
+          ${primary ? `<span class="muted-meta">Bộ chính: ${escapeHtml(primary.radical)} · ${escapeHtml(primary.radicalMeaningVi)}</span>` : ''}
+        </div>
+        <div class="radical-char-grid">${cardsHtml}</div>
+        ${sameHtml}
+      </div>`;
+  }
+
+  function closeHanziLookupPopover() {
+    const pop = $('hanzi-lookup-popover');
+    if (pop) pop.classList.add('hidden');
+    if (lastGlobalLookupTrigger) {
+      lastGlobalLookupTrigger.classList.remove('is-active');
+      lastGlobalLookupTrigger = null;
+    }
+  }
+
+  function positionLookupPopover(pop, anchorEl) {
+    if (!pop || !anchorEl || typeof window === 'undefined') return;
+    if (window.innerWidth <= 640) {
+      pop.style.left = '';
+      pop.style.top = '';
+      return;
+    }
+    const rect = anchorEl.getBoundingClientRect();
+    const popWidth = Math.min(360, window.innerWidth - 24);
+    const popHeight = pop.offsetHeight || 240;
+    const left = Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - popWidth - 12));
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top = spaceBelow >= popHeight + 16 || rect.top < popHeight + 20
+      ? Math.min(rect.bottom + 8, Math.max(12, window.innerHeight - popHeight - 12))
+      : Math.max(12, rect.top - popHeight - 8);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  function renderPopoverBody(pop, hanzi, customEntry = null) {
+    const activeData = getLevelData(state.activeLevel);
+    if (HanziLookup && lookupDictIndex && activeData?.vocab?.length) {
+      HanziLookup.addVocabToIndex(lookupDictIndex, activeData.vocab, state.activeLevel);
+    }
+    const info = HanziLookup ? HanziLookup.lookupWord(hanzi, lookupDictIndex) : null;
+    const entry = info?.entry || customEntry || { id: '', hanzi, pinyin: '', meaning: '' };
+    const srsId = entry.id || `lookup:${hanzi}`;
+    const inSrs = Boolean(state.srs && (state.srs[srsId] || (entry.id && state.srs[entry.id])));
+    const firstChar = info?.chars?.[0] || null;
+
+    pop.dataset.lookupTarget = hanzi;
+    pop.dataset.lookupId = srsId;
+    pop.innerHTML = `
+      <div class="lookup-pop-head">
+        <div class="lookup-pop-title">
+          <span class="lookup-pop-hanzi hanzi" lang="zh-Hans">${escapeHtml(hanzi)}</span>
+          ${entry.pinyin ? `<span class="lookup-pop-pinyin">${renderTonePinyinHtml(entry.pinyin)}</span>` : ''}
+        </div>
+        <button type="button" class="btn-icon" data-pop-close="1" aria-label="Đóng cửa sổ tra từ">✕</button>
+      </div>
+      <div class="lookup-pop-meta">
+        ${entry.level ? `<span class="pill-badge">HSK ${escapeHtml(String(entry.level))}</span>` : ''}
+        ${entry.pos ? `<span class="pill-badge pos-badge">${escapeHtml(entry.pos)}</span>` : ''}
+      </div>
+      <p class="lookup-pop-meaning">${escapeHtml(entry.meaning || 'Chưa có nghĩa sẵn trong gói đang mở — đang kiểm tra toàn kho 5.456 từ...')}</p>
+      ${
+        firstChar
+          ? `<div class="lookup-pop-radical">
+              <strong>Bộ ${escapeHtml(firstChar.radicalNameVi)} (${escapeHtml(firstChar.radical)})</strong>${firstChar.strokes ? ` · ${firstChar.strokes} nét` : ''} — ${escapeHtml(firstChar.components)}
+            </div>`
+          : ''
+      }
+      <div class="lookup-pop-actions">
+        <button type="button" class="btn btn-outline btn-xs" data-speak="${escapeHtml(hanzi)}">${window.HSKIcons?.svg('volume', { size: 14 }) || ''} Nghe</button>
+        <button type="button" class="btn ${inSrs ? 'btn-outline' : 'btn-jade-soft'} btn-xs" data-pop-add-srs="${escapeHtml(hanzi)}" ${inSrs ? 'disabled' : ''}>${inSrs ? '✓ Đã có trong SRS' : '+ Thêm vào SRS'}</button>
+        <button type="button" class="btn btn-outline btn-xs" data-pop-write="${escapeHtml(hanzi)}">Chiết tự &amp; Viết</button>
+      </div>
+    `;
+  }
+
+  function openHanziLookupPopover(hanzi, anchorEl = null, customEntry = null) {
+    const clean = String(hanzi || '').trim();
+    const pop = $('hanzi-lookup-popover');
+    if (!clean || !pop) return;
+
+    if (lastGlobalLookupTrigger && lastGlobalLookupTrigger !== anchorEl) {
+      lastGlobalLookupTrigger.classList.remove('is-active');
+    }
+    lastGlobalLookupTrigger = anchorEl || null;
+    if (lastGlobalLookupTrigger) lastGlobalLookupTrigger.classList.add('is-active');
+
+    renderPopoverBody(pop, clean, customEntry);
+    pop.classList.remove('hidden');
+    positionLookupPopover(pop, anchorEl);
+
+    if (!fullLookupWarmed) {
+      ensureFullLookupDictWarmed().then(() => {
+        if (!pop.classList.contains('hidden') && pop.dataset.lookupTarget === clean) {
+          renderPopoverBody(pop, clean, customEntry);
+          positionLookupPopover(pop, anchorEl);
+        }
+      });
+    }
+  }
+
   function getCmsBucket(level) {
     const out = { vocab: [], grammar: [], confusables: [], mockQuestions: [], news: [] };
     cmsPublishedItems
@@ -2539,6 +2846,9 @@
     vocab.forEach((v) => {
       if (v.topic) topicSet.add(v.topic);
     });
+    if (HanziLookup && lookupDictIndex) {
+      HanziLookup.addVocabToIndex(lookupDictIndex, vocab, level);
+    }
 
     return {
       ...base,
@@ -2646,14 +2956,18 @@
       $('level-band-badge').textContent = `${data.band || ''} • Mục tiêu ${data.targetVocab} từ${covLabel}`;
     }
 
-    // Vocab mastery & due count
+    // Vocab mastery & due vs new count
     const totalVocab = data.vocab.length;
     let masteredVocab = 0;
-    let dueCount = 0;
     data.vocab.forEach((v) => {
       const rec = state.srs[v.id];
       if (rec && rec.level === 'mastered') masteredVocab++;
-      if (!rec || (Number(rec.nextReview) || 0) <= now) dueCount++;
+    });
+    const queueInfo = Core.buildSrsQueue(data.vocab, state.srs, {
+      mode: 'due',
+      nowMs: now,
+      dailyNewLimit: state.profile?.dailyNewCardsLimit || Core.DEFAULT_DAILY_NEW_CARDS || 15,
+      sessionRelearnIds: fcSessionRelearnIds,
     });
     const vocabPct = totalVocab ? Math.round((masteredVocab / totalVocab) * 100) : 0;
 
@@ -2665,7 +2979,7 @@
       $('bar-vocab-progress').style.transform = `scaleX(${(vocabPct / 100).toFixed(3)})`;
     }
     if ($('stat-due-count')) {
-      $('stat-due-count').textContent = `${dueCount} từ`;
+      $('stat-due-count').textContent = `${queueInfo.dueReviewCount} ôn · ${queueInfo.newQuotaRemaining} mới`;
     }
 
     // Grammar mastery
@@ -2723,6 +3037,9 @@
       stopChatMic();
       stopChatReflexTimer();
       stopSpeaking();
+    }
+    if (activeTab === 'mocktest' && tab !== 'mocktest') {
+      stopHskkRecording();
     }
 
     let resolvedPanel = tab;
@@ -2791,7 +3108,8 @@
           .catch(() => {
             const rootEl = $('pinyin-lab-root');
             if (activeTab === 'pinyin' && rootEl && !globalThis.HSK_PINYIN_DATA) {
-              rootEl.innerHTML = '<div class="card"><p class="muted-meta">Không thể tải dữ liệu Pinyin (mất kết nối máy chủ hoặc chưa lưu ngoại tuyến).</p><button type="button" class="btn btn-outline btn-sm" style="margin-top:0.5rem;" onclick="location.reload()">Thử tải lại</button></div>';
+              rootEl.innerHTML = '<div class="card"><p class="muted-meta">Không thể tải dữ liệu Pinyin (mất kết nối máy chủ hoặc chưa lưu ngoại tuyến).</p><button type="button" class="btn btn-outline btn-sm" style="margin-top:0.5rem;" data-retry-reload="1">Thử tải lại</button></div>';
+              rootEl.querySelector('[data-retry-reload]')?.addEventListener('click', () => window.location.reload());
             }
           });
       }
@@ -2805,7 +3123,8 @@
           .catch(() => {
             const rootEl = $('library-root');
             if (activeTab === 'library' && rootEl && !globalThis.HSK_KNOWLEDGE_DATA) {
-              rootEl.innerHTML = '<div class="card"><p class="muted-meta">Không thể tải Thư viện Kiến thức (mất kết nối máy chủ hoặc chưa lưu ngoại tuyến).</p><button type="button" class="btn btn-outline btn-sm" style="margin-top:0.5rem;" onclick="location.reload()">Thử tải lại</button></div>';
+              rootEl.innerHTML = '<div class="card"><p class="muted-meta">Không thể tải Thư viện Kiến thức (mất kết nối máy chủ hoặc chưa lưu ngoại tuyến).</p><button type="button" class="btn btn-outline btn-sm" style="margin-top:0.5rem;" data-retry-reload="1">Thử tải lại</button></div>';
+              rootEl.querySelector('[data-retry-reload]')?.addEventListener('click', () => window.location.reload());
             }
           });
       }
@@ -2842,31 +3161,23 @@
     const search = ($('fc-search')?.value || '').trim().toLowerCase();
     const now = Date.now();
 
-    let list = data.vocab.filter((v) => {
+    const topicFiltered = data.vocab.filter((v) => {
       if (state.activeTopic !== 'all' && v.topic !== state.activeTopic) return false;
       if (search) {
         const hay = `${v.hanzi} ${v.pinyin} ${v.meaning} ${v.topic || ''}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
-      const rec = state.srs[v.id];
-      if (mode === 'due') {
-        return !rec || (Number(rec.nextReview) || 0) <= now;
-      }
-      if (mode === 'hard') {
-        return Boolean(
-          rec && (rec.lapses > 0 || rec.level === 'forgot' || rec.level === 'vague')
-        );
-      }
-      if (mode === 'mastered') {
-        return Boolean(rec && rec.level === 'mastered');
-      }
-      if (mode === 'custom') {
-        return Boolean(v.isCustom);
-      }
       return true;
     });
 
-    fcDeck = list;
+    const queueRes = Core.buildSrsQueue(topicFiltered, state.srs, {
+      mode,
+      nowMs: now,
+      dailyNewLimit: state.profile?.dailyNewCardsLimit || Core.DEFAULT_DAILY_NEW_CARDS || 15,
+      sessionRelearnIds: fcSessionRelearnIds,
+    });
+    fcQueueMeta = queueRes;
+    fcDeck = queueRes.items;
     if (fcIndex >= fcDeck.length) fcIndex = 0;
     if (fcIndex < 0) fcIndex = 0;
   }
@@ -2889,14 +3200,21 @@
       }
       if ($('fc-front-hanzi')) $('fc-front-hanzi').textContent = '';
       if ($('fc-front-pinyin')) {
-        $('fc-front-pinyin').textContent = 'Không có thẻ nào trong bộ lọc này';
+        const curMode = $('fc-mode-select')?.value || 'due';
+        $('fc-front-pinyin').textContent =
+          curMode === 'due' && fcQueueMeta.newQuotaRemaining > 0
+            ? `Không có thẻ cũ đến hạn ôn — còn ${fcQueueMeta.newQuotaRemaining} thẻ mới hôm nay`
+            : 'Không có thẻ nào trong bộ lọc này';
       }
       if ($('fc-back-hanzi')) $('fc-back-hanzi').textContent = '';
       if ($('fc-back-pinyin')) $('fc-back-pinyin').textContent = '';
       if ($('fc-back-pos')) $('fc-back-pos').textContent = '';
       if ($('fc-back-meaning')) {
+        const curMode = $('fc-mode-select')?.value || 'due';
         $('fc-back-meaning').textContent =
-          'Hãy chuyển chế độ sang "Tất cả" hoặc xóa từ khóa tìm kiếm.';
+          curMode === 'due' && fcQueueMeta.newQuotaRemaining > 0
+            ? 'Hãy chuyển chế độ lọc sang "Thẻ mới hôm nay" ở phía trên để học từ mới.'
+            : 'Hãy chuyển chế độ sang "Thẻ mới hôm nay" / "Tất cả" hoặc xóa từ khóa tìm kiếm.';
       }
       if ($('fc-back-example')) $('fc-back-example').textContent = '';
       if ($('fc-back-example-pinyin')) $('fc-back-example-pinyin').textContent = '';
@@ -2928,19 +3246,21 @@
         } else if (facet === 'reading') {
           $('fc-front-pinyin').textContent = 'Tự đọc Pinyin trước khi lật thẻ';
         } else if (facet === 'usage') {
-          $('fc-front-pinyin').textContent = current.examplePinyin || current.pinyin || '';
+          $('fc-front-pinyin').innerHTML = renderTonePinyinHtml(current.examplePinyin || current.pinyin || '');
         } else {
-          $('fc-front-pinyin').textContent = current.pinyin || '';
+          $('fc-front-pinyin').innerHTML = renderTonePinyinHtml(current.pinyin || '');
         }
       }
 
       if ($('fc-back-hanzi')) $('fc-back-hanzi').textContent = current.hanzi || '';
-      if ($('fc-back-pinyin')) $('fc-back-pinyin').textContent = current.pinyin || '';
+      if ($('fc-back-pinyin')) $('fc-back-pinyin').innerHTML = renderTonePinyinHtml(current.pinyin || '');
       if ($('fc-back-pos')) $('fc-back-pos').textContent = current.pos || 'Từ vựng';
       if ($('fc-back-meaning')) $('fc-back-meaning').textContent = current.meaning || '';
-      if ($('fc-back-example')) $('fc-back-example').textContent = current.example || '';
+      if ($('fc-back-example')) {
+        $('fc-back-example').innerHTML = renderTappableHanziHtml(current.example || '');
+      }
       if ($('fc-back-example-pinyin')) {
-        $('fc-back-example-pinyin').textContent = current.examplePinyin || '';
+        $('fc-back-example-pinyin').innerHTML = renderTonePinyinHtml(current.examplePinyin || '');
       }
       if ($('fc-back-example-meaning')) {
         $('fc-back-example-meaning').textContent = current.exampleMeaning || '';
@@ -2955,8 +3275,8 @@
                 <span class="fc-extra-ex-badge">Ví dụ ${idx + 2}</span>
                 <button type="button" class="btn-icon" data-speak="${escapeHtml(ex.hanzi)}" title="Nghe ví dụ ${idx + 2}" aria-label="Nghe ví dụ ${idx + 2}"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></button>
               </div>
-              <p class="fc-example-hanzi" lang="zh-CN">${escapeHtml(ex.hanzi || '')}</p>
-              <p class="fc-example-pinyin pinyin-toggleable">${escapeHtml(ex.pinyin || '')}</p>
+              <p class="fc-example-hanzi" lang="zh-Hans">${renderTappableHanziHtml(ex.hanzi || '')}</p>
+              <p class="fc-example-pinyin pinyin-toggleable">${renderTonePinyinHtml(ex.pinyin || '')}</p>
               <p class="fc-example-meaning meaning-toggleable">${escapeHtml(ex.meaning || '')}</p>
             </div>
           `
@@ -2976,6 +3296,9 @@
           ? `Chiết tự: ${current.radicalTip}`
           : '';
       }
+      if ($('fc-radical-breakdown')) {
+        $('fc-radical-breakdown').innerHTML = renderRadicalBreakdownHtml(current.hanzi || '', current);
+      }
       if ($('fc-back-histories')) {
         const rec = state.srs[current.id];
         const hv = current.hanViet ? `Âm Hán-Việt: ${current.hanViet} · ` : '';
@@ -2986,6 +3309,228 @@
     }
 
     renderVocabGrid(current?.id);
+    if (rebuild && fcPracticeView === 'pinyin_typing') {
+      renderPinyinDrillView(true);
+    }
+  }
+
+  function switchFlashcardPracticeView(view) {
+    fcPracticeView = view === 'pinyin_typing' ? 'pinyin_typing' : 'flashcard';
+    const isPinyin = fcPracticeView === 'pinyin_typing';
+
+    const btnCard = $('btn-fc-view-card');
+    const btnPy = $('btn-fc-view-pinyin');
+    if (btnCard) {
+      btnCard.classList.toggle('active', !isPinyin);
+      btnCard.setAttribute('aria-selected', isPinyin ? 'false' : 'true');
+    }
+    if (btnPy) {
+      btnPy.classList.toggle('active', isPinyin);
+      btnPy.setAttribute('aria-selected', isPinyin ? 'true' : 'false');
+    }
+
+    $('fc-flashcard-stage')?.classList.toggle('hidden', isPinyin);
+    $('fc-pinyin-drill-stage')?.classList.toggle('hidden', !isPinyin);
+
+    if (isPinyin) {
+      renderPinyinDrillView(fcPyBatch.length === 0);
+    }
+  }
+
+  function getPinyinPool() {
+    if (fcDeck.length) return [...fcDeck];
+    const data = getLevelData(state.activeLevel);
+    const search = ($('fc-search')?.value || '').trim().toLowerCase();
+    return (data.vocab || []).filter((v) => {
+      if (state.activeTopic !== 'all' && v.topic !== state.activeTopic) return false;
+      if (search) {
+        const hay = `${v.hanzi} ${v.pinyin} ${v.meaning} ${v.topic || ''}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+  }
+
+  function buildPinyinDrillBatch(forceShuffle = false) {
+    let pool = getPinyinPool();
+    if (forceShuffle && pool.length > 1) {
+      for (let i = pool.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+    }
+    fcPyBatch = pool.slice(0, fcPyBatchSize);
+    fcPyState = {};
+    fcPySrsSaved = false;
+  }
+
+  function renderPinyinDrillView(rebuild = false) {
+    const rowsEl = $('fc-py-rows');
+    if (!rowsEl) return;
+    if (rebuild || !fcPyBatch.length) {
+      buildPinyinDrillBatch(false);
+    }
+
+    const total = fcPyBatch.length;
+    let unlockedCount = 0;
+    let correctCount = 0;
+    fcPyBatch.forEach((v) => {
+      const st = fcPyState[v.id];
+      if (st?.status === 'correct') {
+        unlockedCount += 1;
+        correctCount += 1;
+      } else if (st?.status === 'revealed') {
+        unlockedCount += 1;
+      }
+    });
+
+    if ($('fc-py-progress-badge')) {
+      $('fc-py-progress-badge').textContent = `Đã mở khóa: ${unlockedCount} / ${total}`;
+    }
+    if ($('fc-py-progress-fill')) {
+      const scale = total ? (unlockedCount / total).toFixed(3) : '0';
+      $('fc-py-progress-fill').style.transform = `scaleX(${scale})`;
+    }
+
+    if (!total) {
+      rowsEl.innerHTML = '<div class="empty-state">Không có từ vựng phù hợp trong bộ lọc hiện tại. Hãy chọn "Tất cả từ vựng" hoặc xóa từ khóa tìm kiếm.</div>';
+      $('fc-py-summary')?.classList.add('hidden');
+      return;
+    }
+
+    rowsEl.innerHTML = fcPyBatch
+      .map((v, idx) => {
+        const st = fcPyState[v.id] || { status: 'pending', typed: '', hintShown: false };
+        const isUnlocked = st.status === 'correct' || st.status === 'revealed';
+        const rowCls = st.status === 'correct' ? 'is-correct' : st.status === 'revealed' ? 'is-revealed' : '';
+        const hintText = st.hintShown && window.HSKCurriculum?.buildPinyinHint
+          ? window.HSKCurriculum.buildPinyinHint(v.pinyin)
+          : '';
+
+        const rightColHtml = isUnlocked
+          ? `
+            <div class="fc-py-unlocked" data-py-unlocked="${escapeHtml(v.id)}">
+              <div class="fc-py-hanzi-group">
+                <span class="fc-py-hanzi-reveal hanzi" lang="zh-Hans">${escapeHtml(v.hanzi)}</span>
+                <span class="fc-py-pinyin-reveal">${escapeHtml(v.pinyin)}</span>
+              </div>
+              <div class="fc-py-unlocked-actions">
+                <span class="pill-badge ${st.status === 'correct' ? 'srs-mastered' : ''}">
+                  ${st.status === 'correct' ? 'Đúng ✓' : 'Đã xem'}
+                </span>
+                <button type="button" class="btn-icon" data-py-speak="${escapeHtml(v.hanzi)}" title="Nghe phát âm"></button>
+                <button type="button" class="btn btn-jade-soft btn-xs" data-py-write="${escapeHtml(v.id)}">Viết nét</button>
+              </div>
+            </div>
+          `
+          : `
+            <div class="fc-py-input-wrap">
+              <input
+                type="text"
+                class="form-input fc-py-input"
+                data-py-input="${escapeHtml(v.id)}"
+                value="${escapeHtml(st.typed || '')}"
+                placeholder="${fcPyStrictTone ? 'Gõ pinyin kèm thanh (vd: ni3 hao3)...' : 'Gõ pinyin (vd: ni hao)...'}"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                aria-label="Gõ Pinyin cho nghĩa ${escapeHtml(v.meaning)}"
+              />
+              <button type="button" class="btn btn-outline btn-xs" data-py-hint="${escapeHtml(v.id)}">Gợi ý</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-py-reveal="${escapeHtml(v.id)}">Xem</button>
+            </div>
+            ${hintText ? `<div class="fc-py-hint-line">Gợi ý Pinyin: <code>${escapeHtml(hintText)}</code></div>` : ''}
+          `;
+
+        return `
+          <div class="fc-py-row ${rowCls}" data-py-row="${escapeHtml(v.id)}">
+            <div class="fc-py-col-vi">
+              <div class="fc-py-vi-top">
+                <span class="fc-py-num">${idx + 1}</span>
+                <strong class="fc-py-meaning">${escapeHtml(v.meaning)}</strong>
+              </div>
+              <div class="fc-py-vi-meta">
+                ${v.pos ? `<span class="vocab-topic-tag">${escapeHtml(v.pos)}</span>` : ''}
+                ${v.topic ? `<span class="vocab-topic-tag">${escapeHtml(v.topic)}</span>` : ''}
+                <button type="button" class="btn btn-ghost btn-xs" data-py-speak="${escapeHtml(v.hanzi)}" title="Nghe gợi ý phát âm">Nghe gợi ý</button>
+              </div>
+            </div>
+            <div class="fc-py-col-py">${rightColHtml}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Inject speaker SVG icons into dynamically created icon-only buttons
+    rowsEl.querySelectorAll('.btn-icon[data-py-speak]').forEach((btn) => {
+      if (window.HSKIcons?.svg) {
+        btn.innerHTML = window.HSKIcons.svg('volume', { size: 15 });
+      } else {
+        btn.textContent = 'Nghe';
+      }
+    });
+
+    const summaryEl = $('fc-py-summary');
+    if (summaryEl) {
+      if (unlockedCount === total && total > 0) {
+        summaryEl.classList.remove('hidden');
+        summaryEl.innerHTML = `
+          <div>
+            <strong>Hoàn thành lượt luyện (${correctCount}/${total} từ tự gõ đúng Pinyin)!</strong>
+            <p class="muted-meta">${fcPySrsSaved ? 'Các từ gõ đúng đã được đồng bộ vào SRS.' : 'Bạn có thể lưu các từ gõ đúng vào SRS hoặc đổi bộ từ tiếp theo.'}</p>
+          </div>
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-fc-py-summary-next">Đổi bộ từ tiếp theo</button>
+          </div>
+        `;
+      } else {
+        summaryEl.classList.add('hidden');
+        summaryEl.innerHTML = '';
+      }
+    }
+  }
+
+  function checkPinyinRowInput(vocabId, rawValue, isEnterSubmit = false) {
+    const v = fcPyBatch.find((item) => item.id === vocabId);
+    if (!v) return;
+    if (!fcPyState[vocabId]) fcPyState[vocabId] = { status: 'pending', typed: '', hintShown: false };
+    fcPyState[vocabId].typed = rawValue;
+
+    const trimmed = String(rawValue || '').trim();
+    if (!trimmed) return;
+
+    const matchedPinyin =
+      window.HSKCurriculum && typeof window.HSKCurriculum.isPinyinMatch === 'function'
+        ? window.HSKCurriculum.isPinyinMatch(trimmed, v.pinyin, { strictTone: fcPyStrictTone })
+        : false;
+    const matchedHanzi = trimmed === v.hanzi;
+
+    if (matchedPinyin || matchedHanzi) {
+      fcPyState[vocabId] = { status: 'correct', typed: rawValue, hintShown: false };
+      recordStudyMetric({ cards: 1, minutes: 0.25 });
+      saveState();
+      renderDashboard();
+      renderPinyinDrillView(false);
+
+      const unlockedEl = $('fc-py-rows')?.querySelector(`[data-py-unlocked="${vocabId}"] .fc-py-hanzi-reveal`);
+      if (unlockedEl) window.HSKIcons?.triggerAnswerFeedback?.(unlockedEl, true, '+10 XP');
+
+      // Focus next pending input for smooth continuous typing
+      const nextInput = $('fc-py-rows')?.querySelector('.fc-py-input');
+      if (nextInput) nextInput.focus();
+      return;
+    }
+
+    if (isEnterSubmit) {
+      fcPyState[vocabId].hintShown = true;
+      renderPinyinDrillView(false);
+      const inp = $('fc-py-rows')?.querySelector(`[data-py-input="${vocabId}"]`);
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+        window.HSKIcons?.triggerAnswerFeedback?.(inp, false);
+      }
+    }
   }
 
   function renderVocabGrid(activeVocabId) {
@@ -3015,10 +3560,10 @@
         return `
           <div class="vocab-card ${isActive ? 'active' : ''}" data-vocab-id="${escapeHtml(v.id)}">
             <div class="vocab-card-top">
-              <span class="vocab-card-hanzi">${escapeHtml(v.hanzi)}</span>
+              <span class="vocab-card-hanzi" lang="zh-Hans">${escapeHtml(v.hanzi)}</span>
               <span class="srs-badge ${srsInfo.cls}">${escapeHtml(srsInfo.label)}</span>
             </div>
-            <div class="vocab-card-pinyin pinyin-toggleable">${escapeHtml(v.pinyin)}</div>
+            <div class="vocab-card-pinyin pinyin-toggleable">${renderTonePinyinHtml(v.pinyin)}</div>
             <div class="vocab-card-meaning meaning-toggleable">${escapeHtml(v.meaning)}</div>
             <div class="vocab-card-meta">
               <span class="vocab-topic-tag">${escapeHtml(v.topic || '')}</span>
@@ -3113,13 +3658,17 @@
     const nextRec = Core.computeSrsRating(prev, rating, Date.now(), facet);
     state.srs[current.id] = nextRec;
 
-    let msg = '';
-    if (nextRec.level === 'forgot') {
-      msg = `Đã đặt lịch ôn "${current.hanzi}" sau ~10 phút.`;
-    } else if (nextRec.level === 'vague') {
-      msg = `Đã đặt lịch ôn "${current.hanzi}" sau ${nextRec.intervalDays} ngày.`;
+    if (rating === 'forgot') {
+      fcSessionRelearnIds = fcSessionRelearnIds.filter((id) => id !== current.id);
+      fcSessionRelearnIds.push(current.id);
+      msg = `Đã đưa "${current.hanzi}" vào hàng đợi ôn lại ngay trong phiên này.`;
     } else {
-      msg = `Tuyệt vời! "${current.hanzi}" đã thuộc (ôn lại sau ${nextRec.intervalDays} ngày).`;
+      fcSessionRelearnIds = fcSessionRelearnIds.filter((id) => id !== current.id);
+      if (nextRec.level === 'vague') {
+        msg = `Đã rút ngắn lịch ôn "${current.hanzi}" còn ${nextRec.intervalDays} ngày (hệ số ${nextRec.easeFactor}).`;
+      } else {
+        msg = `Tuyệt vời! "${current.hanzi}" ôn lại sau ${nextRec.intervalDays} ngày (hệ số ${nextRec.easeFactor}).`;
+      }
     }
 
     recordStudyMetric({ cards: 1, minutes: 0.5 });
@@ -3139,7 +3688,7 @@
     }
 
     const mode = $('fc-mode-select')?.value || 'due';
-    if (mode !== 'due') {
+    if (mode !== 'due' && mode !== 'new') {
       fcIndex = (fcIndex + 1) % Math.max(1, fcDeck.length);
     }
     renderDashboard();
@@ -3207,8 +3756,8 @@
     if (infoEl) {
       infoEl.innerHTML = `
         <div class="hw-info-main">
-          <span class="hw-info-hanzi">${escapeHtml(hwWord.hanzi)}</span>
-          ${hwWord.pinyin ? `<span class="hw-info-pinyin pinyin-toggleable">${escapeHtml(hwWord.pinyin)}</span>` : ''}
+          <span class="hw-info-hanzi" lang="zh-Hans">${escapeHtml(hwWord.hanzi)}</span>
+          ${hwWord.pinyin ? `<span class="hw-info-pinyin pinyin-toggleable">${renderTonePinyinHtml(hwWord.pinyin)}</span>` : ''}
           ${hwWord.meaning ? `<span class="hw-info-meaning meaning-toggleable">— ${escapeHtml(hwWord.meaning)}</span>` : ''}
         </div>
         ${hwWord.radicalTip ? `<div class="hw-info-radical">${escapeHtml(hwWord.radicalTip)}</div>` : ''}
@@ -3226,7 +3775,7 @@
     pillsEl.innerHTML = hwChars
       .map(
         (ch, idx) =>
-          `<button type="button" class="hw-char-pill ${idx === hwCharIndex ? 'active' : ''}" data-char-idx="${idx}">${escapeHtml(ch)}</button>`
+          `<button type="button" class="hw-char-pill ${idx === hwCharIndex ? 'active' : ''}" lang="zh-Hans" data-char-idx="${idx}">${escapeHtml(ch)}</button>`
       )
       .join('');
     updateHwHistoryBadge();
@@ -3242,18 +3791,33 @@
     hwInstance = null;
 
     if (feedback) {
-      feedback.textContent = `Đang xem chữ "${char}". Bấm "Viết thử (Quiz)" để tự luyện nét trên khung 田字格.`;
+      feedback.textContent = `Đang xem chữ "${char}". Bấm "Tự viết kiểm tra" để tự luyện nét trên khung 田字格.`;
       feedback.className = 'hw-feedback';
+    }
+
+    if ($('hw-radical-card')) {
+      $('hw-radical-card').innerHTML = renderRadicalBreakdownHtml(char, hwWord);
     }
 
     if (typeof HanziWriter === 'undefined') {
       target.innerHTML = `
         <div class="hw-fallback">
-          <div class="hw-fallback-char">${escapeHtml(char)}</div>
+          <div class="hw-fallback-char" lang="zh-Hans">${escapeHtml(char)}</div>
           <p class="hw-fallback-msg">Không thể tải thư viện Hanzi Writer (kiểm tra kết nối CDN). Bạn vẫn có thể xem chữ mẫu và luyện đọc.</p>
         </div>
       `;
       return;
+    }
+
+    if (typeof HanziWriter.loadCharacterData === 'function') {
+      Promise.resolve(HanziWriter.loadCharacterData(char))
+        .then((charData) => {
+          const strokeCount = Array.isArray(charData?.strokes) ? charData.strokes.length : 0;
+          if (strokeCount && hwChars[hwCharIndex] === char && $('hw-radical-card')) {
+            $('hw-radical-card').innerHTML = renderRadicalBreakdownHtml(char, hwWord, strokeCount);
+          }
+        })
+        .catch(() => {});
     }
 
     const boxSize = Math.min(target.clientWidth || 280, 280);
@@ -3362,7 +3926,7 @@
                 (ex) => `
                   <div class="grammar-example-item">
                     <div class="grammar-ex-top">
-                      <span class="hanzi">${escapeHtml(ex.hanzi)}</span>
+                      <span class="hanzi" lang="zh-Hans">${renderTappableHanziHtml(ex.hanzi)}</span>
                       <button type="button" class="btn-icon grammar-speak-btn" data-speak="${escapeHtml(ex.hanzi)}" title="Nghe ví dụ"></button>
                     </div>
                     <div class="grammar-ex-pinyin pinyin-toggleable">${escapeHtml(ex.pinyin)}</div>
@@ -3448,7 +4012,7 @@
                     </div>
                     <p class="confusable-usage">${escapeHtml(c.left?.usage || '')}</p>
                     <div class="confusable-example">
-                      <span class="hanzi">${escapeHtml(c.left?.example || '')}</span>
+                      <span class="hanzi" lang="zh-Hans">${escapeHtml(c.left?.example || '')}</span>
                       <button type="button" class="btn-icon" data-speak="${escapeHtml(extractChineseForSpeech(c.left?.example))}" title="Nghe ví dụ"></button>
                     </div>
                   </div>
@@ -3459,7 +4023,7 @@
                     </div>
                     <p class="confusable-usage">${escapeHtml(c.right?.usage || '')}</p>
                     <div class="confusable-example">
-                      <span class="hanzi">${escapeHtml(c.right?.example || '')}</span>
+                      <span class="hanzi" lang="zh-Hans">${escapeHtml(c.right?.example || '')}</span>
                       <button type="button" class="btn-icon" data-speak="${escapeHtml(extractChineseForSpeech(c.right?.example))}" title="Nghe ví dụ"></button>
                     </div>
                   </div>
@@ -3474,8 +4038,378 @@
   }
 
   // --------------------------------------------------------------------------
-  // Panel 4: Mock Test & Mistake Notebook
+  // Panel 4: Mock Test (HSK 3.0 + Imported Exams + HSKK) & Mistake Notebook
   // --------------------------------------------------------------------------
+  function loadImportedExamsMap() {
+    if (importedExamsCache && typeof importedExamsCache === 'object') {
+      return importedExamsCache;
+    }
+    try {
+      const raw = localStorage.getItem(IMPORTED_EXAMS_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      importedExamsCache = parsed && typeof parsed === 'object' ? parsed : {};
+      return importedExamsCache;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveImportedExamsMap(map) {
+    const safeMap = map && typeof map === 'object' ? map : {};
+    importedExamsCache = safeMap;
+    DataLoader?.idbUserSet?.(IMPORTED_EXAMS_KEY, safeMap);
+    try {
+      const json = JSON.stringify(safeMap);
+      if (json.length <= 200000) {
+        localStorage.setItem(IMPORTED_EXAMS_KEY, json);
+      } else {
+        localStorage.removeItem(IMPORTED_EXAMS_KEY);
+      }
+    } catch (_) {
+      try {
+        localStorage.removeItem(IMPORTED_EXAMS_KEY);
+      } catch (__) {}
+    }
+  }
+
+  function saveActiveExamDraft() {
+    if (!activeExam) return;
+    const draft = {
+      level: activeExam.level,
+      title: activeExam.title,
+      skill: activeExam.skill,
+      durationMode: activeExam.durationMode,
+      untimed: Boolean(activeExam.untimed),
+      questions: activeExam.questions,
+      answers: activeExam.answers,
+      remainingSeconds: activeExam.remainingSeconds,
+      elapsedSeconds: activeExam.elapsedSeconds,
+      savedAt: Date.now(),
+    };
+    activeExamDraftCache = draft;
+    DataLoader?.idbUserSet?.(EXAM_DRAFT_KEY, draft);
+    try {
+      const json = JSON.stringify(draft);
+      if (json.length <= 450000) {
+        localStorage.setItem(EXAM_DRAFT_KEY, json);
+      }
+    } catch (_) {}
+  }
+
+  function loadActiveExamDraft() {
+    const MAX_AGE_MS = 6 * 3600000;
+    let draft = activeExamDraftCache;
+    if (!draft) {
+      try {
+        const raw = localStorage.getItem(EXAM_DRAFT_KEY);
+        if (raw) draft = JSON.parse(raw);
+      } catch (_) {}
+    }
+    if (
+      !draft ||
+      typeof draft !== 'object' ||
+      !Array.isArray(draft.questions) ||
+      !draft.questions.length ||
+      Date.now() - (Number(draft.savedAt) || 0) > MAX_AGE_MS
+    ) {
+      return null;
+    }
+    return draft;
+  }
+
+  function clearActiveExamDraft() {
+    activeExamDraftCache = null;
+    DataLoader?.idbUserDelete?.(EXAM_DRAFT_KEY);
+    try {
+      localStorage.removeItem(EXAM_DRAFT_KEY);
+    } catch (_) {}
+    renderExamDraftBanner();
+  }
+
+  function renderExamDraftBanner() {
+    const banner = $('mock-draft-banner');
+    if (!banner) return;
+    const draft = !activeExam ? loadActiveExamDraft() : null;
+    if (!draft) {
+      banner.classList.add('hidden');
+      banner.innerHTML = '';
+      return;
+    }
+    const total = draft.questions.length;
+    const answered = draft.questions.filter((q) =>
+      isExamQuestionAnswered(q, draft.answers?.[q.id])
+    ).length;
+    const minsLeft = Math.floor((Number(draft.remainingSeconds) || 0) / 60);
+    const timeNote = draft.untimed ? 'Không giới hạn giờ' : `Còn ~${minsLeft} phút`;
+    banner.classList.remove('hidden');
+    banner.innerHTML = `
+      <div>
+        <strong>Phát hiện bài thi làm dở (${escapeHtml(draft.title || `HSK ${draft.level}`)})</strong>
+        <div class="muted-meta">Đã làm ${answered}/${total} câu · ${timeNote}. Tiếp tục để không mất bài!</div>
+      </div>
+      <div class="toolbar-group">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-resume-exam-draft">Tiếp tục làm bài</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-discard-exam-draft">Hủy bài nháp</button>
+      </div>
+    `;
+    $('btn-resume-exam-draft')?.addEventListener('click', resumeActiveExamDraft);
+    $('btn-discard-exam-draft')?.addEventListener('click', () => {
+      clearActiveExamDraft();
+      showToast('Đã xóa bài thi nháp.', 'info');
+    });
+  }
+
+  function startMockExamTimer() {
+    if (!activeExam) return;
+    if (activeExam.timerId) clearInterval(activeExam.timerId);
+    let tickCount = 0;
+    activeExam.timerId = setInterval(() => {
+      if (!activeExam) return;
+      tickCount += 1;
+      if (activeExam.untimed) {
+        activeExam.elapsedSeconds += 1;
+        updateExamTimerDisplay();
+        if (tickCount % 5 === 0) saveActiveExamDraft();
+        return;
+      }
+      activeExam.remainingSeconds = Math.max(0, activeExam.remainingSeconds - 1);
+      updateExamTimerDisplay();
+      if (tickCount % 5 === 0) saveActiveExamDraft();
+      if (activeExam.remainingSeconds === 0) {
+        showToast('Hết giờ! Hệ thống tự động nộp bài.', 'info');
+        submitMockExam();
+      }
+    }, 1000);
+  }
+
+  function resumeActiveExamDraft() {
+    const draft = loadActiveExamDraft();
+    if (!draft) {
+      showToast('Không còn bài nháp khả dụng.', 'info');
+      clearActiveExamDraft();
+      return;
+    }
+    if (activeExam?.timerId) clearInterval(activeExam.timerId);
+    activeExam = {
+      level: Number(draft.level) || state.activeLevel || 1,
+      title: draft.title || `Đề HSK ${draft.level || 1}`,
+      skill: draft.skill || 'all',
+      durationMode: draft.durationMode || 'official',
+      untimed: Boolean(draft.untimed),
+      questions: draft.questions,
+      answers: draft.answers && typeof draft.answers === 'object' ? draft.answers : {},
+      remainingSeconds: Math.max(0, Number(draft.remainingSeconds) || 0),
+      elapsedSeconds: Math.max(0, Number(draft.elapsedSeconds) || 0),
+      timerId: null,
+    };
+    renderExamQuestions();
+    updateExamHeader();
+    showMockView('active');
+    startMockExamTimer();
+    showToast('Đã khôi phục bài thi đang làm dở!', 'success');
+  }
+
+  function getImportedExamsForLevel(lvl) {
+    const map = loadImportedExamsMap();
+    const list = map[String(lvl)];
+    return Array.isArray(list) ? list : [];
+  }
+
+  function getHsk30Blueprint(lvl) {
+    const data = getLevelData(lvl);
+    return (
+      data?.hsk30ExamSpec ||
+      globalThis.HSKK_DATA?.HSK30_EXAM_BLUEPRINT?.[Number(lvl)] || {
+        level: Number(lvl) || 1,
+        band: `HSK ${lvl}`,
+        examMinutes: Number(data?.examMinutes) || 40,
+        officialQuestions: 40,
+        skills: ['Nghe hiểu', 'Đọc hiểu', 'Viết'],
+        scoreMax: Number(lvl) === 1 ? 200 : 300,
+        passScore: Number(lvl) === 1 ? 120 : 180,
+        hskkPair: null,
+        highlightNote: '',
+      }
+    );
+  }
+
+  function renderMockLobbyMeta() {
+    const lvl = Number(state.activeLevel) || 1;
+    const data = getLevelData(lvl);
+    const spec = getHsk30Blueprint(lvl);
+
+    const lvlBar = $('mock-level-bar');
+    if (lvlBar) {
+      lvlBar.querySelectorAll('[data-mock-level]').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.mockLevel) === lvl);
+      });
+    }
+
+    const specBox = $('mock-hsk30-spec');
+    if (specBox) {
+      const hskkLabels = {
+        so: 'HSKK Sơ cấp',
+        trung: 'HSKK Trung cấp',
+        cao: 'HSKK Cao cấp',
+      };
+      const pairBtn = spec.hskkPair
+        ? `<button type="button" class="btn btn-jade-soft btn-xs" data-jump-hskk="${spec.hskkPair}">Mở phòng ${hskkLabels[spec.hskkPair]} →</button>`
+        : '<span class="pill-badge">Không bắt buộc HSKK riêng</span>';
+      specBox.innerHTML = `
+        <div class="mock-spec-top">
+          <div>
+            <strong>${escapeHtml(spec.band)}</strong>
+            <span class="pill-badge">Chuẩn ${spec.officialQuestions} câu · ${spec.examMinutes} phút</span>
+            <span class="pill-badge">Đạt ${spec.passScore}/${spec.scoreMax} điểm</span>
+          </div>
+          ${pairBtn}
+        </div>
+        <div class="mock-spec-skills">
+          ${(spec.skills || []).map((sk) => `<span class="lesson-chip is-done">${escapeHtml(sk)}</span>`).join('')}
+        </div>
+        ${spec.highlightNote ? `<p class="muted-meta" style="margin:0.45rem 0 0;">${escapeHtml(spec.highlightNote)}</p>` : ''}
+      `;
+    }
+
+    renderExamDraftBanner();
+    const examSel = $('mock-exam-select');
+    if (examSel) {
+      const prevVal = examSel.value;
+      const builtIns = Array.isArray(data.mockExams) ? data.mockExams : [];
+      const imported = getImportedExamsForLevel(lvl);
+      const qCount = Number(spec.officialQuestions) || 40;
+      const opts = [
+        `<option value="full:0">Đề Full chuẩn HSK ${lvl} (3.0) – Đề 1 (${qCount} câu · ${spec.examMinutes}p)</option>`,
+        `<option value="full:1">Đề Full chuẩn HSK ${lvl} (3.0) – Đề 2 (${qCount} câu · ${spec.examMinutes}p)</option>`,
+        `<option value="full:2">Đề Full chuẩn HSK ${lvl} (3.0) – Đề 3 (${qCount} câu · ${spec.examMinutes}p)</option>`,
+        ...builtIns.map(
+          (ex, idx) =>
+            `<option value="builtin:${idx}">[Luyện nhanh] ${escapeHtml(ex.title || `Đề rút gọn ${idx + 1}`)} (${(ex.questions || []).length} câu)</option>`
+        ),
+        ...imported.map(
+          (ex) =>
+            `<option value="imported:${escapeHtml(ex.id)}">[Đã nhập] ${escapeHtml(ex.title)} (${(ex.questions || []).length} câu)</option>`
+        ),
+      ];
+      examSel.innerHTML = opts.join('');
+      if (
+        prevVal &&
+        prevVal !== 'all' &&
+        Array.from(examSel.options).some((o) => o.value === prevVal)
+      ) {
+        examSel.value = prevVal;
+      } else {
+        examSel.value = 'full:0';
+      }
+    }
+
+    const skillSel = $('mock-skill-select');
+    if (skillSel) {
+      const prevSkill = skillSel.value;
+      if (lvl === 1) {
+        skillSel.innerHTML = `
+          <option value="all">Tổng hợp chuẩn HSK 1 (20 Nghe + 20 Đọc)</option>
+          <option value="listening">Nghe hiểu (听力 · 20 câu)</option>
+          <option value="reading">Đọc hiểu (阅读 · 20 câu)</option>
+        `;
+        skillSel.value = ['all', 'listening', 'reading'].includes(prevSkill) ? prevSkill : 'all';
+      } else {
+        skillSel.innerHTML = `
+          <option value="all">Tổng hợp chuẩn HSK ${lvl} (Nghe + Đọc + Viết)</option>
+          <option value="listening">Nghe hiểu (听力)</option>
+          <option value="reading">Đọc hiểu (阅读)</option>
+          <option value="writing">Viết &amp; Sắp xếp câu (书写)</option>
+        `;
+        skillSel.value = ['all', 'listening', 'reading', 'writing'].includes(prevSkill) ? prevSkill : 'all';
+      }
+    }
+
+    const impListEl = $('mock-imported-list');
+    if (impListEl) {
+      const imported = getImportedExamsForLevel(lvl);
+      if (!imported.length) {
+        impListEl.innerHTML = '';
+      } else {
+        impListEl.innerHTML = `
+          <div class="muted-meta" style="margin-bottom:0.35rem;"><strong>Đề đã nhập cho HSK ${lvl}:</strong></div>
+          ${imported
+            .map(
+              (ex) => `
+            <div class="mock-imported-item">
+              <span><strong>${escapeHtml(ex.title)}</strong> (${(ex.questions || []).length} câu · ${escapeHtml(ex.source || 'JSON')})</span>
+              <div class="toolbar-group">
+                <button type="button" class="btn btn-outline btn-xs" data-pick-imported="${escapeHtml(ex.id)}">Chọn thi</button>
+                <button type="button" class="btn btn-ghost btn-xs" data-del-imported="${escapeHtml(ex.id)}">Xóa</button>
+              </div>
+            </div>`
+            )
+            .join('')}
+        `;
+      }
+    }
+  }
+
+  function handleImportMockObject(rawInput) {
+    const Hskk = globalThis.HSKK_DATA;
+    const statusEl = $('mock-import-status');
+    if (!Hskk || typeof Hskk.validateImportedMockExam !== 'function') return;
+    const res = Hskk.validateImportedMockExam(rawInput, state.activeLevel);
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = res.error;
+      showToast(res.error, 'error');
+      return;
+    }
+    const exam = res.exam;
+    const targetLvl = Number(exam.level) || state.activeLevel;
+    const map = loadImportedExamsMap();
+    const key = String(targetLvl);
+    const list = Array.isArray(map[key]) ? map[key] : [];
+    map[key] = [exam, ...list.filter((e) => e.id !== exam.id)].slice(0, 12);
+    saveImportedExamsMap(map);
+
+    if ($('mock-import-json')) $('mock-import-json').value = '';
+    if ($('mock-import-url')) $('mock-import-url').value = '';
+    if (statusEl) {
+      statusEl.textContent = `Đã nhập "${exam.title}" (${exam.questions.length} câu) vào HSK ${targetLvl}.`;
+    }
+    showToast(`Đã thêm đề "${exam.title}" vào HSK ${targetLvl}!`, 'success');
+
+    if (targetLvl !== Number(state.activeLevel) && bindLevelSwitcherRef) {
+      Promise.resolve(bindLevelSwitcherRef(targetLvl)).then(() => {
+        renderMockLobbyMeta();
+        if ($('mock-exam-select')) $('mock-exam-select').value = `imported:${exam.id}`;
+      });
+    } else {
+      renderMockLobbyMeta();
+      if ($('mock-exam-select')) $('mock-exam-select').value = `imported:${exam.id}`;
+    }
+  }
+
+  async function fetchMockExamFromUrl() {
+    const url = ($('mock-import-url')?.value || '').trim();
+    const statusEl = $('mock-import-status');
+    if (!/^https?:\/\/\S+/i.test(url)) {
+      showToast('Hãy nhập đường dẫn http:// hoặc https:// tới file JSON đề thi.', 'warning');
+      return;
+    }
+    const btn = $('btn-mock-fetch-url');
+    setButtonLoading(btn, true, 'Đang tải...');
+    if (statusEl) statusEl.textContent = 'Đang tải dữ liệu đề thi từ URL...';
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`Máy chủ trả về HTTP ${resp.status}`);
+      const text = await resp.text();
+      handleImportMockObject(text);
+    } catch (err) {
+      const msg = `Không thể tải trực tiếp từ URL (${err.message}). Nếu trang web chặn CORS, hãy mở link đó copy JSON rồi dán vào khung bên dưới.`;
+      if (statusEl) statusEl.textContent = msg;
+      showToast('Không tải trực tiếp được từ URL — hãy thử tải file .json hoặc dán JSON bên dưới.', 'warning');
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
   function showMockView(viewName) {
     const views = {
       lobby: $('mock-lobby'),
@@ -3487,33 +4421,78 @@
       if (!el) return;
       el.classList.toggle('hidden', k !== viewName);
     });
-    if (viewName === 'lobby') renderMockScoreHistory();
+    if (viewName === 'lobby') {
+      renderMockLobbyMeta();
+      renderMockScoreHistory();
+    }
   }
 
   function startMockExam() {
     const data = getLevelData(state.activeLevel);
     const skill = $('mock-skill-select')?.value || 'all';
-    const examPick = $('mock-exam-select')?.value || 'all';
+    const examPick = $('mock-exam-select')?.value || 'full:0';
     const durationMode = $('mock-duration-select')?.value || 'official';
+    const spec = getHsk30Blueprint(state.activeLevel);
 
     let basePool = data.mockQuestions || [];
-    let examMins = Number(data.examMinutes) || 40;
-    if (examPick !== 'all' && Array.isArray(data.mockExams) && data.mockExams[Number(examPick)]) {
+    let examMins = Number(spec.examMinutes || data.examMinutes) || 40;
+    let examTitle = `Đề Full chuẩn HSK ${state.activeLevel}`;
+
+    if (examPick === 'all' || examPick.startsWith('full:')) {
+      const variantIdx = examPick.startsWith('full:') ? Number(examPick.slice(5)) || 0 : 0;
+      if (globalThis.HSKCurriculum && typeof globalThis.HSKCurriculum.buildOfficialHsk30Exam === 'function') {
+        const fullExam = globalThis.HSKCurriculum.buildOfficialHsk30Exam(state.activeLevel, data, variantIdx);
+        basePool = Array.isArray(fullExam.questions) ? fullExam.questions : basePool;
+        examMins = Number(fullExam.examMinutes) || examMins;
+        examTitle = fullExam.title || examTitle;
+      }
+    } else if (examPick.startsWith('builtin:') && Array.isArray(data.mockExams)) {
+      const idx = Number(examPick.slice(8));
+      const pickedExam = data.mockExams[idx];
+      if (pickedExam) {
+        basePool = Array.isArray(pickedExam.questions) ? pickedExam.questions : basePool;
+        examMins = Number(pickedExam.examMinutes) || examMins;
+        examTitle = pickedExam.title || examTitle;
+      }
+    } else if (examPick.startsWith('imported:')) {
+      const impId = examPick.slice(9);
+      const imported = getImportedExamsForLevel(state.activeLevel).find((e) => e.id === impId);
+      if (imported) {
+        basePool = Array.isArray(imported.questions) ? imported.questions : basePool;
+        examMins = Number(imported.examMinutes) || examMins;
+        examTitle = imported.title || examTitle;
+      }
+    } else if (examPick !== 'all' && Array.isArray(data.mockExams) && data.mockExams[Number(examPick)]) {
       const pickedExam = data.mockExams[Number(examPick)];
       basePool = Array.isArray(pickedExam.questions) ? pickedExam.questions : basePool;
       examMins = Number(pickedExam.examMinutes) || examMins;
+      examTitle = pickedExam.title || examTitle;
     }
 
     let questions = basePool.filter((q) => (skill === 'all' ? true : q.skill === skill));
     if (!questions.length) {
-      showToast('Không có câu hỏi cho kỹ năng đã chọn.', 'error');
+      showToast('Không có câu hỏi cho kỹ năng đã chọn ở bộ đề này.', 'error');
       return;
     }
 
-    // Clone answers state cleanly
+    // Sắp xếp chuẩn thứ tự phần thi HSK 3.0: listening -> reading -> writing, đồng thời xáo trộn mọi word_order chưa trộn
+    const skillRank = { listening: 1, reading: 2, writing: 3 };
+    questions = [...questions]
+      .sort((a, b) => (skillRank[a.skill] || 9) - (skillRank[b.skill] || 9))
+      .map((q) => {
+        if (q.subType === 'word_order' && Array.isArray(q.words) && q.words.length >= 2) {
+          const cleanAns = String(q.correctAnswer || '').replace(/[。！？.!?，,\s]+/g, '');
+          if (q.words.join('').replace(/[。！？.!?，,\s]+/g, '') === cleanAns) {
+            const shuffled = [...q.words.slice(1), q.words[0]];
+            return { ...q, words: shuffled };
+          }
+        }
+        return q;
+      });
+
     const answers = {};
     questions.forEach((q) => {
-      if (q.subType === 'word_order') answers[q.id] = []; // array of word indices
+      if (q.subType === 'word_order') answers[q.id] = [];
       else if (q.subType === 'keyword_essay') answers[q.id] = '';
       else answers[q.id] = null;
     });
@@ -3524,6 +4503,7 @@
 
     activeExam = {
       level: state.activeLevel,
+      title: examTitle,
       skill,
       durationMode,
       untimed: isUntimed,
@@ -3537,21 +4517,8 @@
     renderExamQuestions();
     updateExamHeader();
     showMockView('active');
-
-    activeExam.timerId = setInterval(() => {
-      if (!activeExam) return;
-      if (activeExam.untimed) {
-        activeExam.elapsedSeconds += 1;
-        updateExamTimerDisplay();
-        return;
-      }
-      activeExam.remainingSeconds = Math.max(0, activeExam.remainingSeconds - 1);
-      updateExamTimerDisplay();
-      if (activeExam.remainingSeconds === 0) {
-        showToast('Hết giờ! Hệ thống tự động nộp bài.', 'info');
-        submitMockExam();
-      }
-    }, 1000);
+    saveActiveExamDraft();
+    startMockExamTimer();
   }
 
   function updateExamTimerDisplay() {
@@ -3575,6 +4542,7 @@
     if (!el) return;
     const rows = [];
     Object.entries(state.mockScores || {}).forEach(([lvl, arr]) => {
+      if (String(lvl).startsWith('hskk-')) return;
       (Array.isArray(arr) ? arr : []).forEach((s) => rows.push({ lvl, ...s }));
     });
     rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
@@ -3611,18 +4579,31 @@
       }.</div>`;
   }
 
+  function isExamQuestionAnswered(q, ans) {
+    if (q.subType === 'word_order') return Array.isArray(ans) && ans.length > 0;
+    if (q.subType === 'keyword_essay') return typeof ans === 'string' && ans.trim().length > 0;
+    return ans !== null && ans !== undefined;
+  }
+
   function updateExamHeader() {
     updateExamTimerDisplay();
     const progEl = $('exam-progress-text');
     if (!progEl || !activeExam) return;
     const total = activeExam.questions.length;
-    const answered = activeExam.questions.filter((q) => {
-      const a = activeExam.answers[q.id];
-      if (q.subType === 'word_order') return Array.isArray(a) && a.length > 0;
-      if (q.subType === 'keyword_essay') return typeof a === 'string' && a.trim().length > 0;
-      return a !== null && a !== undefined;
-    }).length;
-    progEl.textContent = `Đã làm ${answered} / ${total} câu`;
+    const answered = activeExam.questions.filter((q) =>
+      isExamQuestionAnswered(q, activeExam.answers[q.id])
+    ).length;
+    progEl.textContent = `${activeExam.title ? `${activeExam.title} · ` : ''}Đã làm ${answered} / ${total} câu`;
+
+    const navEl = $('exam-question-nav');
+    if (navEl) {
+      navEl.innerHTML = activeExam.questions
+        .map((q, idx) => {
+          const ok = isExamQuestionAnswered(q, activeExam.answers[q.id]);
+          return `<button type="button" class="exam-nav-btn ${ok ? 'is-answered' : ''}" data-jump-qid="${escapeHtml(q.id)}" title="Đi tới câu ${idx + 1}">${idx + 1}</button>`;
+        })
+        .join('');
+    }
   }
 
   function skillBadgeLabel(skill, subType) {
@@ -3640,10 +4621,22 @@
     const container = $('exam-questions-container');
     if (!container || !activeExam) return;
 
+    const sectionTitles = {
+      listening: 'Phần 1 · 听力 Nghe hiểu',
+      reading: 'Phần 2 · 阅读 Đọc hiểu',
+      writing: 'Phần 3 · 书写 Viết & Cấu trúc câu',
+    };
+    let lastSkill = '';
+
     container.innerHTML = activeExam.questions
       .map((q, idx) => {
         const num = idx + 1;
         const badge = skillBadgeLabel(q.skill, q.subType);
+        let sectionBanner = '';
+        if (q.skill !== lastSkill) {
+          lastSkill = q.skill;
+          sectionBanner = `<div class="mock-section-divider">${escapeHtml(sectionTitles[q.skill] || q.skill)}</div>`;
+        }
 
         if (q.skill === 'listening') {
           const optsHtml = (q.options || [])
@@ -3655,43 +4648,23 @@
               </button>`
             )
             .join('');
-          return `
+          return `${sectionBanner}
             <div class="exam-question-card" data-qid="${escapeHtml(q.id)}">
               <div class="question-meta-row">
                 <span class="pill-badge">Câu ${num}</span>
-                <span class="pill-badge">${badge}</span>
+                <span class="pill-badge">${escapeHtml(q.partLabel || badge)}</span>
                 <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="mock:${escapeHtml(q.id)}:${state.activeLevel}" data-report-title="Câu ${num} (${badge})"></button>
               </div>
               <div class="exam-audio-bar">
                 <button type="button" class="btn btn-primary btn-sm" data-speak="${escapeHtml(q.audioText || '')}" data-rate="1">Nghe (1.0x)</button>
                 <button type="button" class="btn btn-outline btn-sm" data-speak="${escapeHtml(q.audioText || '')}" data-rate="0.75">Nghe chậm (0.75x)</button>
               </div>
+              ${
+                q.subType === 'true_false' && q.statement
+                  ? `<div class="exam-tf-statement"><strong>Nhận định đối chiếu:</strong> ${escapeHtml(q.statement)}</div>`
+                  : ''
+              }
               <p class="question-prompt">${escapeHtml(q.prompt)}</p>
-              <div class="options-list">${optsHtml}</div>
-            </div>
-          `;
-        }
-
-        if (q.skill === 'reading') {
-          const optsHtml = (q.options || [])
-            .map(
-              (opt, oIdx) => `
-              <button type="button" class="option-pill ${activeExam.answers[q.id] === oIdx ? 'selected' : ''}" data-qid="${escapeHtml(q.id)}" data-opt-idx="${oIdx}">
-                <span class="opt-letter">${String.fromCharCode(65 + oIdx)}.</span>
-                <span class="opt-text">${escapeHtml(opt)}</span>
-              </button>`
-            )
-            .join('');
-          return `
-            <div class="exam-question-card" data-qid="${escapeHtml(q.id)}">
-              <div class="question-meta-row">
-                <span class="pill-badge">Câu ${num}</span>
-                <span class="pill-badge">${badge}</span>
-                <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="mock:${escapeHtml(q.id)}:${state.activeLevel}" data-report-title="Câu ${num} (${badge})"></button>
-              </div>
-              ${q.passage ? `<div class="question-passage">${escapeHtml(q.passage)}</div>` : ''}
-              <p class="question-prompt">${escapeHtml(q.prompt)}</p>
-              ${q.promptPinyin ? `<p class="exam-q-pinyin pinyin-toggleable">${escapeHtml(q.promptPinyin)}</p>` : ''}
               <div class="options-list">${optsHtml}</div>
             </div>
           `;
@@ -3718,7 +4691,7 @@
             })
             .join('');
 
-          return `
+          return `${sectionBanner}
             <div class="exam-question-card" data-qid="${escapeHtml(q.id)}">
               <div class="question-meta-row">
                 <span class="pill-badge">Câu ${num}</span>
@@ -3737,24 +4710,50 @@
           `;
         }
 
-        // keyword_essay
-        const userText = String(activeExam.answers[q.id] || '');
-        const kwBadges = (q.keywords || [])
-          .map((kw) => {
-            const hit = userText.includes(kw);
-            return `<span class="keyword-badge ${hit ? 'matched' : ''}">${hit ? '✓ ' : ''}${escapeHtml(kw)}</span>`;
-          })
+        if (q.subType === 'keyword_essay') {
+          const userText = String(activeExam.answers[q.id] || '');
+          const kwBadges = (q.keywords || [])
+            .map((kw) => {
+              const hit = userText.includes(kw);
+              return `<span class="keyword-badge ${hit ? 'matched' : ''}">${hit ? '✓ ' : ''}${escapeHtml(kw)}</span>`;
+            })
+            .join('');
+          return `${sectionBanner}
+            <div class="exam-question-card" data-qid="${escapeHtml(q.id)}">
+              <div class="question-meta-row">
+                <span class="pill-badge">Câu ${num}</span>
+                <span class="pill-badge">${badge}</span>
+                <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="mock:${escapeHtml(q.id)}:${state.activeLevel}" data-report-title="Câu ${num} (${badge})"></button>
+              </div>
+              <p class="question-prompt">${escapeHtml(q.prompt)}</p>
+              <div class="keyword-list" id="kw-row-${escapeHtml(q.id)}">${kwBadges}</div>
+              <textarea class="exam-essay-textarea" rows="4" data-essay-qid="${escapeHtml(q.id)}" placeholder="Nhập câu hoặc đoạn văn tiếng Trung có chứa các từ khóa trên...">${escapeHtml(userText)}</textarea>
+            </div>
+          `;
+        }
+
+        // Reading MCQ & Writing MCQ (cloze / sentence selection)
+        const displayPassage = q.passage || (q.skill === 'writing' ? q.hanzi : '') || '';
+        const optsHtml = (q.options || [])
+          .map(
+            (opt, oIdx) => `
+            <button type="button" class="option-pill ${activeExam.answers[q.id] === oIdx ? 'selected' : ''}" data-qid="${escapeHtml(q.id)}" data-opt-idx="${oIdx}">
+              <span class="opt-letter">${String.fromCharCode(65 + oIdx)}.</span>
+              <span class="opt-text">${escapeHtml(opt)}</span>
+            </button>`
+          )
           .join('');
-        return `
+        return `${sectionBanner}
           <div class="exam-question-card" data-qid="${escapeHtml(q.id)}">
             <div class="question-meta-row">
               <span class="pill-badge">Câu ${num}</span>
               <span class="pill-badge">${badge}</span>
               <button type="button" class="btn btn-ghost btn-xs btn-report-flag" data-report-item="mock:${escapeHtml(q.id)}:${state.activeLevel}" data-report-title="Câu ${num} (${badge})"></button>
             </div>
+            ${displayPassage ? `<div class="question-passage" lang="zh-Hans">${escapeHtml(displayPassage)}</div>` : ''}
             <p class="question-prompt">${escapeHtml(q.prompt)}</p>
-            <div class="keyword-list" id="kw-row-${escapeHtml(q.id)}">${kwBadges}</div>
-            <textarea class="exam-essay-textarea" rows="4" data-essay-qid="${escapeHtml(q.id)}" placeholder="Nhập câu hoặc đoạn văn tiếng Trung có chứa các từ khóa trên...">${escapeHtml(userText)}</textarea>
+            ${q.promptPinyin ? `<p class="exam-q-pinyin pinyin-toggleable">${renderTonePinyinHtml(q.promptPinyin)}</p>` : ''}
+            <div class="options-list">${optsHtml}</div>
           </div>
         `;
       })
@@ -3846,17 +4845,18 @@
 
     const exam = activeExam;
     activeExam = null;
+    clearActiveExamDraft();
 
     let score = 0;
     const total = exam.questions.length;
     const reviewItems = [];
+    const batchMistakes = [];
 
     exam.questions.forEach((q) => {
       const evalRes = evaluateExamQuestion(q, exam.answers[q.id]);
       if (evalRes.isCorrect) {
         score++;
       } else {
-        // Push deduplicated mistake into state.mistakes
         const mistakeEntry = {
           id: q.id,
           level: exam.level,
@@ -3888,7 +4888,7 @@
         } else {
           state.mistakes.unshift(mistakeEntry);
         }
-        bgSyncUserApi('/user/mistakes', 'POST', {
+        batchMistakes.push({
           id: mistakeEntry.id,
           category: mistakeEntry.category,
           skill: mistakeEntry.skill,
@@ -3901,46 +4901,94 @@
       reviewItems.push({ q, evalRes });
     });
 
+    if (batchMistakes.length > 0) {
+      bgSyncUserApi('/user/mistakes', 'POST', { mistakes: batchMistakes });
+    }
+
+    const examScoreSummary = globalThis.HSKCurriculum?.computeHsk30ExamScore
+      ? globalThis.HSKCurriculum.computeHsk30ExamScore(exam.level, reviewItems)
+      : null;
+
     const lvlKey = String(exam.level);
     if (!Array.isArray(state.mockScores[lvlKey])) state.mockScores[lvlKey] = [];
     state.mockScores[lvlKey].push({
       date: new Date().toISOString(),
-      score,
-      total,
+      score: examScoreSummary ? examScoreSummary.totalScore : score,
+      total: examScoreSummary ? examScoreSummary.scoreMax : total,
+      correctCount: score,
+      questionTotal: total,
       skill: exam.skill,
     });
 
-    recordStudyMetric({ quizzes: 1, minutes: 5 });
+    const elapsedSec = exam.untimed
+      ? Math.max(60, Number(exam.elapsedSeconds) || 300)
+      : Math.max(60, exam.questions.length * 45 - (Number(exam.remainingSeconds) || 0));
+    recordStudyMetric({ quizzes: 1, minutes: Math.max(1, Math.round(elapsedSec / 60)) });
     saveState();
     bgSyncUserApi('/user/sessions', 'POST', {
       skill: exam.skill || 'mock',
       level: exam.level,
-      durationSec: 300,
+      durationSec: elapsedSec,
       itemsCount: total,
       accuracy: total ? score / total : 0,
     });
-    renderDashboard();
-    PlatformUI?.renderAll();
     renderExamResults(exam.level, score, total, reviewItems);
     showMockView('results');
-    showToast(`Đã nộp bài: ${score}/${total} câu đúng!`, score >= Math.ceil(total * 0.6) ? 'success' : 'info');
+    try {
+      renderDashboard();
+      PlatformUI?.renderAll();
+    } catch (_) {}
+    showToast(
+      `Đã nộp bài: ${examScoreSummary ? `${examScoreSummary.totalScore}/${examScoreSummary.scoreMax} điểm (${score}/${total} câu đúng)` : `${score}/${total} câu đúng`}!`,
+      examScoreSummary?.passed ? 'success' : 'info'
+    );
   }
 
   function cancelMockExam() {
     if (activeExam?.timerId) clearInterval(activeExam.timerId);
     activeExam = null;
+    clearActiveExamDraft();
     stopSpeaking();
     showMockView('lobby');
   }
 
   function renderExamResults(level, score, total, reviewItems) {
     const pct = total ? Math.round((score / total) * 100) : 0;
+    const hsk30 = globalThis.HSKCurriculum?.computeHsk30ExamScore
+      ? globalThis.HSKCurriculum.computeHsk30ExamScore(level, reviewItems)
+      : null;
+    const scoreMax = hsk30 ? hsk30.scoreMax : Number(level) === 1 ? 200 : 300;
+    const passScore = hsk30 ? hsk30.passScore : Math.round(scoreMax * 0.6);
+    const scaledScore = hsk30 ? hsk30.totalScore : total ? Math.round((score / total) * scoreMax) : 0;
+    const passed = scaledScore >= passScore;
+
+    const skillBuckets = hsk30
+      ? hsk30.skills
+      : {
+          listening: { name: 'Nghe (听力)', ok: 0, total: 0, score: 0 },
+          reading: { name: 'Đọc (阅读)', ok: 0, total: 0, score: 0 },
+          writing: { name: 'Viết (书写)', ok: 0, total: 0, score: 0 },
+        };
+    if (!hsk30) {
+      reviewItems.forEach(({ q, evalRes }) => {
+        const b = skillBuckets[q.skill];
+        if (!b) return;
+        b.total += 1;
+        if (evalRes.isCorrect) b.ok += 1;
+      });
+    }
+    const skillChips = Object.values(skillBuckets)
+      .filter((b) => b.total > 0)
+      .map((b) => `<span class="pill-badge">${b.name}: ${b.score}/100đ (${b.ok}/${b.total})</span>`)
+      .join(' ');
+
     const summaryEl = $('result-summary');
     if (summaryEl) {
       summaryEl.innerHTML = `
         <div class="result-score-card">
-          <div class="result-score-big">${score} / ${total} <span>(${pct}%)</span></div>
-          <div class="result-score-meta">HSK ${level} • ${pct >= 60 ? 'Đạt yêu cầu!' : 'Tiếp tục luyện tập nhé!'}</div>
+          <div class="result-score-big">${scaledScore} / ${scoreMax} điểm <span>(${score}/${total} câu · ${pct}%)</span></div>
+          <div class="result-score-meta">HSK ${level} (Chuẩn 3.0) • ${passed ? 'ĐẠT YÊU CẦU' : 'CHƯA ĐẠT'} (Ngưỡng ${passScore}/${scoreMax})</div>
+          <div class="hskk-part-scores" style="margin-top:0.55rem;">${skillChips}</div>
           <p class="result-score-note">Các câu trả lời sai đã được tự động lưu vào <strong>Sổ lỗi sai</strong>.</p>
         </div>
       `;
@@ -3982,6 +5030,667 @@
                     <div class="ai-tutor-slot hidden" id="ai-review-slot-${idx}"></div>`
                   : ''
               }
+            </article>
+          `;
+        })
+        .join('');
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Panel 4B: HSKK Speaking Exam Room (Sơ cấp / Trung cấp / Cao cấp)
+  // --------------------------------------------------------------------------
+  function renderHskkSceneSvg(sceneId) {
+    const scenes = {
+      library_study: `<svg viewBox="0 0 360 170" class="hskk-scene-svg" role="img" aria-label="Hai bạn học sinh đang đọc sách và thảo luận tại thư viện">
+        <rect width="360" height="170" rx="10" fill="#eef6ff"/>
+        <rect x="20" y="18" width="76" height="98" rx="4" fill="#cbd5e1" stroke="#64748b" stroke-width="2"/>
+        <line x1="28" y1="42" x2="88" y2="42" stroke="#64748b" stroke-width="2"/>
+        <line x1="28" y1="70" x2="88" y2="70" stroke="#64748b" stroke-width="2"/>
+        <rect x="34" y="25" width="10" height="15" fill="#dc2626"/><rect x="48" y="25" width="10" height="15" fill="#0d9488"/><rect x="62" y="25" width="12" height="15" fill="#f59e0b"/>
+        <rect x="36" y="50" width="12" height="18" fill="#3b82f6"/><rect x="52" y="50" width="12" height="18" fill="#10b981"/>
+        <rect x="115" y="106" width="215" height="14" rx="4" fill="#92400e"/>
+        <rect x="132" y="120" width="10" height="36" fill="#78350f"/><rect x="304" y="120" width="10" height="36" fill="#78350f"/>
+        <circle cx="170" cy="64" r="16" fill="#fed7aa"/><path d="M148 106 C148 84 192 84 192 106 Z" fill="#2563eb"/>
+        <circle cx="275" cy="64" r="16" fill="#fed7aa"/><path d="M253 106 C253 84 297 84 297 106 Z" fill="#0d9488"/>
+        <rect x="172" y="92" width="38" height="14" rx="2" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+        <rect x="234" y="90" width="34" height="16" rx="2" fill="#fef3c7" stroke="#475569" stroke-width="1.5"/>
+        <text x="180" y="156" text-anchor="middle" font-size="12" fill="#334155" font-weight="600">图书馆 · Thư viện (看书 / 讨论)</text>
+      </svg>`,
+      family_birthday: `<svg viewBox="0 0 360 170" class="hskk-scene-svg" role="img" aria-label="Gia đình quây quần bên bánh sinh nhật">
+        <rect width="360" height="170" rx="10" fill="#fff7ed"/>
+        <rect x="90" y="106" width="180" height="14" rx="4" fill="#b45309"/>
+        <rect x="154" y="80" width="52" height="26" rx="6" fill="#fbcfe8" stroke="#db2777" stroke-width="2"/>
+        <line x1="170" y1="66" x2="170" y2="80" stroke="#ef4444" stroke-width="3"/><circle cx="170" cy="62" r="4" fill="#f59e0b"/>
+        <line x1="190" y1="66" x2="190" y2="80" stroke="#3b82f6" stroke-width="3"/><circle cx="190" cy="62" r="4" fill="#f59e0b"/>
+        <circle cx="96" cy="64" r="16" fill="#fed7aa"/><path d="M74 106 C74 84 118 84 118 106 Z" fill="#0f766e"/>
+        <circle cx="264" cy="64" r="16" fill="#fed7aa"/><path d="M242 106 C242 84 286 84 286 106 Z" fill="#e11d48"/>
+        <circle cx="180" cy="40" r="14" fill="#fed7aa"/><path d="M162 72 C162 56 198 56 198 72 Z" fill="#2563eb"/>
+        <text x="180" y="152" text-anchor="middle" font-size="12" fill="#7c2d12" font-weight="600">生日聚会 · Tiệc sinh nhật gia đình</text>
+      </svg>`,
+      park_jogging: `<svg viewBox="0 0 360 170" class="hskk-scene-svg" role="img" aria-label="Hai người chạy bộ buổi sáng trong công viên">
+        <rect width="360" height="170" rx="10" fill="#ecfdf5"/>
+        <circle cx="308" cy="34" r="18" fill="#fbbf24"/>
+        <path d="M0 124 Q180 105 360 124 L360 170 L0 170 Z" fill="#86efac"/>
+        <rect x="44" y="56" width="12" height="60" fill="#78350f"/><circle cx="50" cy="46" r="26" fill="#16a34a"/>
+        <rect x="220" y="64" width="10" height="52" fill="#78350f"/><circle cx="225" cy="52" r="22" fill="#22c55e"/>
+        <circle cx="132" cy="70" r="13" fill="#fed7aa"/><line x1="132" y1="83" x2="124" y2="110" stroke="#2563eb" stroke-width="6" stroke-linecap="round"/>
+        <line x1="124" y1="110" x2="112" y2="132" stroke="#1e293b" stroke-width="4" stroke-linecap="round"/><line x1="124" y1="110" x2="142" y2="130" stroke="#1e293b" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="176" cy="74" r="12" fill="#fed7aa"/><line x1="176" y1="86" x2="168" y2="112" stroke="#dc2626" stroke-width="6" stroke-linecap="round"/>
+        <line x1="168" y1="112" x2="156" y2="132" stroke="#1e293b" stroke-width="4" stroke-linecap="round"/><line x1="168" y1="112" x2="186" y2="130" stroke="#1e293b" stroke-width="4" stroke-linecap="round"/>
+        <text x="180" y="156" text-anchor="middle" font-size="12" fill="#065f46" font-weight="600">公园晨跑 · Chạy bộ buổi sáng</text>
+      </svg>`,
+      clothes_shop: `<svg viewBox="0 0 360 170" class="hskk-scene-svg" role="img" aria-label="Cửa hàng quần áo với khách hàng và nhân viên tư vấn">
+        <rect width="360" height="170" rx="10" fill="#fdf4ff"/>
+        <line x1="36" y1="38" x2="178" y2="38" stroke="#475569" stroke-width="4"/>
+        <rect x="48" y="42" width="28" height="42" rx="4" fill="#ef4444"/>
+        <rect x="88" y="42" width="28" height="42" rx="4" fill="#3b82f6"/>
+        <rect x="128" y="42" width="28" height="42" rx="4" fill="#10b981"/>
+        <circle cx="212" cy="64" r="15" fill="#fed7aa"/><path d="M192 126 L198 84 L226 84 L232 126 Z" fill="#9333ea"/>
+        <circle cx="286" cy="64" r="15" fill="#fed7aa"/><path d="M266 126 L272 84 L300 84 L306 126 Z" fill="#0f766e"/>
+        <text x="180" y="154" text-anchor="middle" font-size="12" fill="#581c87" font-weight="600">服装店 · Cửa hàng quần áo</text>
+      </svg>`,
+    };
+    return scenes[sceneId] || '';
+  }
+
+  function pickSupportedAudioMimeType() {
+    if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+      return '';
+    }
+    const candidates = [
+      'audio/mp4',
+      'audio/aac',
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/ogg;codecs=opus',
+    ];
+    for (const mime of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(mime)) return mime;
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  let hskkPendingStopResolve = null;
+
+  function stopHskkRecording() {
+    if (hskkSpeechRec) {
+      try {
+        hskkSpeechRec.onresult = null;
+        hskkSpeechRec.onerror = null;
+        hskkSpeechRec.onend = null;
+        hskkSpeechRec.abort?.();
+      } catch (_) {}
+      hskkSpeechRec = null;
+    }
+    const activeRecorder = hskkMediaRecorder;
+    hskkMediaRecorder = null;
+    const stopPromise = new Promise((resolve) => {
+      if (activeRecorder && activeRecorder.state && activeRecorder.state !== 'inactive') {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          hskkPendingStopResolve = null;
+          resolve();
+        };
+        hskkPendingStopResolve = finish;
+        setTimeout(finish, 650);
+        try {
+          activeRecorder.stop();
+        } catch (_) {
+          finish();
+        }
+      } else {
+        resolve();
+      }
+    });
+    if (hskkMediaStream) {
+      try {
+        hskkMediaStream.getTracks().forEach((tr) => tr.stop());
+      } catch (_) {}
+      hskkMediaStream = null;
+    }
+    hskkRecordingQid = null;
+    return stopPromise;
+  }
+
+  function cleanupHskkRecordings(examObj) {
+    if (!examObj?.responses) return;
+    Object.values(examObj.responses).forEach((r) => {
+      if (r?.audioUrl) {
+        try {
+          URL.revokeObjectURL(r.audioUrl);
+        } catch (_) {}
+      }
+    });
+  }
+
+  function switchMockExamMode(mode) {
+    mockRoomMode = mode === 'hskk' ? 'hskk' : 'hsk';
+    const isHskk = mockRoomMode === 'hskk';
+    const btnHsk = $('btn-mock-mode-hsk');
+    const btnHskk = $('btn-mock-mode-hskk');
+    if (btnHsk) {
+      btnHsk.classList.toggle('active', !isHskk);
+      btnHsk.setAttribute('aria-selected', isHskk ? 'false' : 'true');
+    }
+    if (btnHskk) {
+      btnHskk.classList.toggle('active', isHskk);
+      btnHskk.setAttribute('aria-selected', isHskk ? 'true' : 'false');
+    }
+    $('hsk-mock-room')?.classList.toggle('hidden', isHskk);
+    $('hskk-room')?.classList.toggle('hidden', !isHskk);
+    if (isHskk) {
+      renderHskkLobby();
+    } else {
+      stopHskkRecording();
+      renderMockLobbyMeta();
+    }
+  }
+
+  function showHskkView(viewName) {
+    const views = {
+      lobby: $('hskk-lobby'),
+      active: $('hskk-active'),
+      results: $('hskk-results'),
+    };
+    Object.entries(views).forEach(([k, el]) => {
+      if (!el) return;
+      el.classList.toggle('hidden', k !== viewName);
+    });
+    if (viewName === 'lobby') renderHskkLobby();
+  }
+
+  function renderHskkLobby() {
+    const Hskk = globalThis.HSKK_DATA;
+    if (!Hskk) return;
+    const tier = Hskk.TIERS?.[activeHskkTier] || Hskk.TIERS.so;
+
+    const bar = $('hskk-tier-bar');
+    if (bar) {
+      bar.querySelectorAll('[data-hskk-tier]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.hskkTier === tier.id);
+      });
+    }
+
+    const specEl = $('hskk-spec-box');
+    if (specEl) {
+      specEl.innerHTML = `
+        <div class="mock-spec-top">
+          <div>
+            <strong>${escapeHtml(tier.title)}</strong>
+            <span class="pill-badge">${escapeHtml(tier.targetHsk)}</span>
+            <span class="pill-badge">${tier.durationMinutes} phút (chuẩn bị ${tier.prepMinutes} phút)</span>
+            <span class="pill-badge">Đạt ${tier.passScore}/${tier.totalScore}đ</span>
+          </div>
+        </div>
+        <p class="muted-meta" style="margin:0.4rem 0;">${escapeHtml(tier.description)}</p>
+        <div class="mock-spec-skills">
+          ${(tier.partsSummary || []).map((p) => `<span class="lesson-chip is-done">${escapeHtml(p)}</span>`).join('')}
+        </div>
+      `;
+    }
+
+    const sel = $('hskk-exam-select');
+    if (sel) {
+      const exams = tier.exams || [];
+      sel.innerHTML = exams
+        .map((ex, i) => `<option value="${i}">${escapeHtml(ex.title)}</option>`)
+        .join('');
+    }
+
+    const histEl = $('hskk-score-history');
+    if (histEl) {
+      const rows = [];
+      ['hskk-so', 'hskk-trung', 'hskk-cao'].forEach((k) => {
+        const arr = state.mockScores?.[k];
+        if (!Array.isArray(arr)) return;
+        arr.forEach((s) => rows.push({ key: k, ...s }));
+      });
+      rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+      if (!rows.length) {
+        histEl.innerHTML = '<div class="muted-meta">Chưa có lịch sử thi HSKK. Hãy chọn cấp độ và bắt đầu bài thi nói đầu tiên!</div>';
+      } else {
+        const lblMap = { 'hskk-so': 'Sơ', 'hskk-trung': 'Trung', 'hskk-cao': 'Cao' };
+        const recent = rows.slice(0, 8);
+        histEl.innerHTML = `
+          <div class="score-history-bars">
+            ${recent
+              .slice()
+              .reverse()
+              .map((r) => {
+                const pct = Math.min(100, Math.round(Number(r.score) || 0));
+                return `<div class="sh-col" title="${escapeHtml(r.key)} · ${pct}/100">
+                  <div class="sh-bar" style="height:${Math.max(8, pct)}%"></div>
+                  <span class="sh-val">${pct}đ</span>
+                  <span class="sh-lbl">${lblMap[r.key] || r.key}</span>
+                </div>`;
+              })
+              .join('')}
+          </div>`;
+      }
+    }
+  }
+
+  function startHskkExam(examIdxOverride = null) {
+    const Hskk = globalThis.HSKK_DATA;
+    if (!Hskk) return;
+    const tier = Hskk.TIERS?.[activeHskkTier] || Hskk.TIERS.so;
+    const idx = examIdxOverride !== null ? Number(examIdxOverride) : Number($('hskk-exam-select')?.value) || 0;
+    const exam = tier.exams?.[idx] || tier.exams?.[0];
+    if (!exam) return;
+
+    if (activeHskkExam?.timerId) clearInterval(activeHskkExam.timerId);
+    stopHskkRecording();
+    cleanupHskkRecordings(activeHskkExam);
+
+    const timingMode = $('hskk-timing-select')?.value || 'official';
+    const untimed = timingMode === 'untimed';
+    const totalSec = untimed ? 0 : (Number(exam.durationMinutes || tier.durationMinutes) || 20) * 60;
+    const responses = {};
+    (exam.parts || []).forEach((part) => {
+      (part.questions || []).forEach((q) => {
+        responses[q.id] = { transcript: '', audioUrl: '' };
+      });
+    });
+
+    activeHskkExam = {
+      tier,
+      examIdx: idx,
+      exam,
+      untimed,
+      remainingSeconds: totalSec,
+      elapsedSeconds: 0,
+      responses,
+      timerId: null,
+    };
+
+    renderHskkQuestions();
+    updateHskkHeader();
+    showHskkView('active');
+
+    activeHskkExam.timerId = setInterval(() => {
+      if (!activeHskkExam) return;
+      if (activeHskkExam.untimed) {
+        activeHskkExam.elapsedSeconds += 1;
+        updateHskkTimerDisplay();
+        return;
+      }
+      activeHskkExam.remainingSeconds = Math.max(0, activeHskkExam.remainingSeconds - 1);
+      updateHskkTimerDisplay();
+      if (activeHskkExam.remainingSeconds === 0) {
+        showToast('Hết giờ HSKK! Hệ thống tự động nộp bài nói.', 'info');
+        submitHskkExam();
+      }
+    }, 1000);
+  }
+
+  function updateHskkTimerDisplay() {
+    const el = $('hskk-timer');
+    if (!el || !activeHskkExam) return;
+    if (activeHskkExam.untimed) {
+      const e = activeHskkExam.elapsedSeconds || 0;
+      el.textContent = `Tự do · ${String(Math.floor(e / 60)).padStart(2, '0')}:${String(e % 60).padStart(2, '0')}`;
+      el.classList.remove('timer-warning');
+      return;
+    }
+    const sec = activeHskkExam.remainingSeconds;
+    el.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    el.classList.toggle('timer-warning', sec <= 120);
+  }
+
+  function updateHskkHeader() {
+    updateHskkTimerDisplay();
+    const el = $('hskk-progress-text');
+    if (!el || !activeHskkExam) return;
+    const allIds = [];
+    (activeHskkExam.exam.parts || []).forEach((p) => {
+      (p.questions || []).forEach((q) => allIds.push(q.id));
+    });
+    const done = allIds.filter((id) => {
+      const r = activeHskkExam.responses[id];
+      return Boolean(r && (String(r.transcript || '').trim() || r.audioUrl));
+    }).length;
+    el.textContent = `Đã nói ${done} / ${allIds.length} câu`;
+  }
+
+  function renderHskkQuestions() {
+    const container = $('hskk-questions-container');
+    if (!container || !activeHskkExam) return;
+    const { exam, responses } = activeHskkExam;
+
+    container.innerHTML = (exam.parts || [])
+      .map((part) => {
+        const qsHtml = (part.questions || [])
+          .map((q, qIdx) => {
+            const resp = responses[q.id] || { transcript: '', audioUrl: '' };
+            const isRec = hskkRecordingQid === q.id;
+            const hasAudioPrompt = part.taskType === 'repeat' || part.taskType === 'listen_answer' || part.taskType === 'retell';
+            const audioScript = q.audioText || q.targetHanzi || '';
+
+            const promptBoxHtml = (() => {
+              if (part.taskType === 'repeat') {
+                return `
+                  <div class="exam-audio-bar">
+                    <button type="button" class="btn btn-primary btn-sm" data-hskk-speak="${escapeHtml(audioScript)}" data-rate="1">Nghe câu mẫu (1.0x)</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-hskk-speak="${escapeHtml(audioScript)}" data-rate="0.75">Nghe chậm (0.75x)</button>
+                  </div>
+                  <details class="hskk-script-toggle">
+                    <summary>Xem chữ Hán &amp; Pinyin gợi ý</summary>
+                    <p class="hanzi" lang="zh-Hans">${escapeHtml(q.targetHanzi || '')}</p>
+                    <p class="muted-meta pinyin-toggleable">${escapeHtml(q.pinyin || '')} · ${escapeHtml(q.meaning || '')}</p>
+                  </details>`;
+              }
+              if (part.taskType === 'listen_answer' || part.taskType === 'retell') {
+                return `
+                  <div class="exam-audio-bar">
+                    <button type="button" class="btn btn-primary btn-sm" data-hskk-speak="${escapeHtml(audioScript)}" data-rate="1">${part.taskType === 'retell' ? 'Nghe đoạn văn mẫu' : 'Nghe câu hỏi (1.0x)'}</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-hskk-speak="${escapeHtml(audioScript)}" data-rate="0.8">Nghe chậm</button>
+                  </div>
+                  <details class="hskk-script-toggle">
+                    <summary>Xem nội dung đề nghe (gợi ý luyện tập)</summary>
+                    <p class="hanzi" lang="zh-Hans">${escapeHtml(audioScript)}</p>
+                    <p class="muted-meta">${escapeHtml(q.meaning || '')}</p>
+                  </details>`;
+              }
+              if (part.taskType === 'picture_talk') {
+                return `
+                  <div class="hskk-scene-box">
+                    ${renderHskkSceneSvg(q.sceneId)}
+                    <p class="muted-meta">${escapeHtml(q.sceneCaption || '')}</p>
+                    ${Array.isArray(q.outline) ? `<ul class="hskk-outline-list">${q.outline.map((o) => `<li>${escapeHtml(o)}</li>`).join('')}</ul>` : ''}
+                    ${Array.isArray(q.keywords) ? `<div class="keyword-list">${q.keywords.map((kw) => `<span class="keyword-badge">${escapeHtml(kw)}</span>`).join('')}</div>` : ''}
+                  </div>`;
+              }
+              if (part.taskType === 'read_aloud') {
+                return `
+                  <div class="question-passage hanzi" lang="zh-Hans">${escapeHtml(q.targetHanzi || '')}</div>
+                  ${q.pinyin ? `<p class="muted-meta pinyin-toggleable">${escapeHtml(q.pinyin)}</p>` : ''}
+                  <div class="exam-audio-bar">
+                    <button type="button" class="btn btn-outline btn-xs" data-hskk-speak="${escapeHtml(q.targetHanzi || '')}" data-rate="0.9">Nghe đọc mẫu tham khảo</button>
+                  </div>`;
+              }
+              // open_question
+              return `
+                <div class="question-passage hanzi" lang="zh-Hans">${escapeHtml(q.promptHanzi || '')}</div>
+                ${q.promptPinyin ? `<p class="muted-meta pinyin-toggleable">${escapeHtml(q.promptPinyin)}</p>` : ''}
+                ${q.meaning ? `<p class="muted-meta meaning-toggleable">${escapeHtml(q.meaning)}</p>` : ''}
+                ${Array.isArray(q.outline) ? `<ul class="hskk-outline-list">${q.outline.map((o) => `<li>${escapeHtml(o)}</li>`).join('')}</ul>` : ''}`;
+            })();
+
+            return `
+              <div class="exam-question-card hskk-q-card" data-hskk-qid="${escapeHtml(q.id)}">
+                <div class="question-meta-row">
+                  <span class="pill-badge">Câu ${qIdx + 1}</span>
+                  <span class="pill-badge">${hasAudioPrompt ? 'Nghe & Nói' : 'Đọc / Trả lời'}</span>
+                </div>
+                ${promptBoxHtml}
+                <div class="hskk-record-bar">
+                  <button type="button" class="btn ${isRec ? 'btn-primary is-recording' : 'btn-primary'} btn-sm" data-hskk-mic="${escapeHtml(q.id)}">
+                    ${isRec ? 'Đang ghi âm... Bấm để dừng' : 'Ghi âm câu trả lời (zh-CN)'}
+                  </button>
+                  ${resp.audioUrl ? `<audio controls preload="metadata" src="${escapeHtml(resp.audioUrl)}" class="hskk-self-audio"></audio>` : ''}
+                </div>
+                <div class="form-field" style="margin-top:0.55rem;">
+                  <label for="hskk-txt-${escapeHtml(q.id)}" class="muted-meta">Nội dung nhận diện / tự gõ câu trả lời tiếng Trung:</label>
+                  <textarea
+                    id="hskk-txt-${escapeHtml(q.id)}"
+                    class="exam-essay-textarea"
+                    rows="2"
+                    data-hskk-text="${escapeHtml(q.id)}"
+                    placeholder="Bấm Ghi âm để tự điền tiếng Trung hoặc gõ câu trả lời..."
+                  >${escapeHtml(resp.transcript || '')}</textarea>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <div class="hskk-part-block">
+            <div class="hskk-part-header">
+              <h4>${escapeHtml(part.title)}</h4>
+              <p class="muted-meta">${escapeHtml(part.instruction)}</p>
+            </div>
+            ${qsHtml}
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  async function startOrStopHskkMic(qId) {
+    if (!activeHskkExam) return;
+    if (hskkRecordingQid === qId) {
+      await stopHskkRecording();
+      renderHskkQuestions();
+      return;
+    }
+    await stopHskkRecording();
+    stopSpeaking();
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const canRec = Boolean(
+      typeof navigator !== 'undefined' &&
+        navigator.mediaDevices &&
+        typeof navigator.mediaDevices.getUserMedia === 'function' &&
+        typeof MediaRecorder !== 'undefined'
+    );
+    if (!SpeechRec && !canRec) {
+      showToast('Trình duyệt không hỗ trợ Micro. Bạn có thể gõ câu trả lời tiếng Trung vào ô bên dưới để chấm điểm.', 'warning');
+      return;
+    }
+
+    hskkRecordingQid = qId;
+    renderHskkQuestions();
+
+    if (canRec) {
+      navigator.mediaDevices
+        .getUserMedia({ audio: true })
+        .then((stream) => {
+          if (hskkRecordingQid !== qId || !activeHskkExam) {
+            stream.getTracks().forEach((tr) => tr.stop());
+            return;
+          }
+          hskkMediaStream = stream;
+          hskkAudioChunks = [];
+          const chosenMime = pickSupportedAudioMimeType();
+          const recAudio = chosenMime
+            ? new MediaRecorder(stream, { mimeType: chosenMime })
+            : new MediaRecorder(stream);
+          hskkMediaRecorder = recAudio;
+          recAudio.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) hskkAudioChunks.push(ev.data);
+          };
+          recAudio.onstop = () => {
+            if (hskkAudioChunks.length && activeHskkExam?.responses?.[qId]) {
+              const prevUrl = activeHskkExam.responses[qId].audioUrl;
+              if (prevUrl) {
+                try {
+                  URL.revokeObjectURL(prevUrl);
+                } catch (_) {}
+              }
+              const blob = new Blob(hskkAudioChunks, {
+                type: recAudio.mimeType || chosenMime || 'audio/mp4',
+              });
+              activeHskkExam.responses[qId].audioUrl = URL.createObjectURL(blob);
+              renderHskkQuestions();
+              updateHskkHeader();
+            }
+            hskkAudioChunks = [];
+            if (typeof hskkPendingStopResolve === 'function') {
+              hskkPendingStopResolve();
+            }
+          };
+          recAudio.start();
+        })
+        .catch(() => {
+          if (!SpeechRec && hskkRecordingQid === qId) {
+            hskkRecordingQid = null;
+            renderHskkQuestions();
+            showToast('Không thể truy cập Micro. Hãy cấp quyền Micro cho trình duyệt hoặc nhập chữ bên dưới.', 'error');
+          }
+        });
+    }
+
+    if (SpeechRec) {
+      try {
+        const rec = new SpeechRec();
+        rec.lang = 'zh-CN';
+        rec.interimResults = true;
+        rec.continuous = true;
+        hskkSpeechRec = rec;
+        let finalizedText = (activeHskkExam.responses[qId]?.transcript || '').trim();
+        rec.onresult = (event) => {
+          let finalChunk = '';
+          let interimChunk = '';
+          for (let i = event.resultIndex || 0; i < event.results.length; i += 1) {
+            const resItem = event.results[i];
+            const piece = resItem[0]?.transcript || '';
+            if (resItem.isFinal) finalChunk += piece;
+            else interimChunk += piece;
+          }
+          if (finalChunk) {
+            finalizedText = `${finalizedText} ${finalChunk}`.trim();
+          }
+          const combined = `${finalizedText} ${interimChunk}`.trim();
+          if (activeHskkExam?.responses?.[qId]) {
+            activeHskkExam.responses[qId].transcript = combined;
+            const ta = $(`hskk-txt-${qId}`);
+            if (ta) ta.value = combined;
+            updateHskkHeader();
+          }
+        };
+        rec.onerror = (ev) => {
+          if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+            stopHskkRecording();
+            showToast('Micro chưa được cấp quyền. Hãy bật quyền Micro hoặc gõ câu trả lời trực tiếp.', 'error');
+            renderHskkQuestions();
+          }
+        };
+        rec.onend = () => {
+          if (hskkRecordingQid === qId && !hskkMediaRecorder) {
+            hskkSpeechRec = null;
+            hskkRecordingQid = null;
+            renderHskkQuestions();
+          }
+        };
+        rec.start();
+      } catch (_) {
+        if (!canRec) {
+          stopHskkRecording();
+          renderHskkQuestions();
+        }
+      }
+    }
+  }
+
+  async function submitHskkExam() {
+    if (!activeHskkExam) return;
+    if (activeHskkExam.timerId) clearInterval(activeHskkExam.timerId);
+    stopSpeaking();
+    await stopHskkRecording();
+
+    const examSnap = activeHskkExam;
+    if (!examSnap) return;
+    activeHskkExam = null;
+
+    const Hskk = globalThis.HSKK_DATA;
+    const simFn = globalThis.HSKCurriculum?.evaluateSpeakingSimilarity;
+    const evalOut = Hskk.evaluateHskkExam(examSnap.exam, examSnap.responses, simFn);
+
+    const scoreKey = examSnap.tier.scoreKey || `hskk-${examSnap.tier.id}`;
+    if (!Array.isArray(state.mockScores[scoreKey])) state.mockScores[scoreKey] = [];
+    state.mockScores[scoreKey].push({
+      date: new Date().toISOString(),
+      score: evalOut.totalScore,
+      total: 100,
+      skill: examSnap.tier.id,
+    });
+    recordStudyMetric({ quizzes: 1, minutes: 5 });
+    saveState();
+    renderDashboard();
+    PlatformUI?.renderAll();
+
+    renderHskkResults(examSnap, evalOut);
+    showHskkView('results');
+    showToast(
+      `Đã chấm bài ${examSnap.tier.title}: ${evalOut.totalScore}/100 điểm (${evalOut.passed ? 'ĐẠT' : 'Chưa đạt'})`,
+      evalOut.passed ? 'success' : 'info'
+    );
+  }
+
+  function cancelHskkExam() {
+    if (activeHskkExam?.timerId) clearInterval(activeHskkExam.timerId);
+    stopHskkRecording();
+    cleanupHskkRecordings(activeHskkExam);
+    activeHskkExam = null;
+    stopSpeaking();
+    showHskkView('lobby');
+  }
+
+  function renderHskkResults(examSnap, evalOut) {
+    if (window.__lastHskkExamSnap && window.__lastHskkExamSnap !== examSnap) {
+      cleanupHskkRecordings(window.__lastHskkExamSnap);
+    }
+    window.__lastHskkExamSnap = examSnap;
+    window.__lastHskkEval = evalOut;
+
+    const sumEl = $('hskk-result-summary');
+    if (sumEl) {
+      const partChips = (evalOut.partScores || [])
+        .map((ps) => `<span class="pill-badge">${escapeHtml(ps.title)}: ${ps.score}/${ps.maxScore}đ</span>`)
+        .join(' ');
+      sumEl.innerHTML = `
+        <div class="result-score-card">
+          <div class="result-score-big">${evalOut.totalScore} / 100 điểm</div>
+          <div class="result-score-meta">${escapeHtml(examSnap.tier.title)} • ${evalOut.passed ? 'ĐẠT CHUẨN (>= 60đ)' : 'CHƯA ĐẠT (Cần >= 60đ)'}</div>
+          <div class="hskk-part-scores" style="margin-top:0.6rem;">${partChips}</div>
+        </div>
+      `;
+    }
+
+    const revEl = $('hskk-result-review');
+    if (revEl) {
+      revEl.innerHTML = (evalOut.itemReviews || [])
+        .map((item, idx) => {
+          const isOk = item.pct >= 60;
+          const breakdownHtml =
+            Array.isArray(item.charBreakdown) && item.charBreakdown.length
+              ? `<div class="unit-speak-breakdown" style="margin-top:0.5rem;">
+                  ${item.charBreakdown
+                    .map(
+                      (c) => `
+                    <button type="button" class="unit-speak-char ${c.ok ? 'is-ok' : 'is-weak'}" data-hskk-speak="${escapeHtml(c.char)}" data-rate="0.75">
+                      <span class="hanzi">${escapeHtml(c.char)}</span>
+                      ${c.pinyin ? `<span class="unit-speak-char-py">${escapeHtml(c.pinyin)}</span>` : ''}
+                    </button>`
+                    )
+                    .join('')}
+                </div>`
+              : '';
+          return `
+            <article class="review-card ${isOk ? 'is-correct' : 'is-wrong'}">
+              <div class="review-head">
+                <span>Câu ${idx + 1} · ${escapeHtml(item.partTitle)}</span>
+                <span class="review-badge ${isOk ? 'badge-ok' : 'badge-err'}">${item.earned}/${item.maxPoints}đ (${item.pct}%)</span>
+              </div>
+              <p class="review-prompt"><strong>Đề bài:</strong> <span class="hanzi" lang="zh-Hans">${escapeHtml(item.promptText)}</span></p>
+              ${item.audioUrl ? `<div style="margin:0.45rem 0;"><audio controls preload="metadata" src="${escapeHtml(item.audioUrl)}" class="hskk-self-audio"></audio></div>` : ''}
+              <div class="review-answers">
+                <div><strong>Bài nói của bạn:</strong> ${escapeHtml(item.userText || (item.hasRecording ? '(Đã ghi âm giọng nói)' : '(Chưa trả lời)'))}</div>
+                <div><strong>Đáp án / Bài mẫu chuẩn:</strong> <span class="hanzi" lang="zh-Hans">${escapeHtml(item.sampleAnswer)}</span></div>
+              </div>
+              ${breakdownHtml}
+              <div class="review-explanation">${escapeHtml(item.feedback)}</div>
+              <div class="review-ai-actions" style="margin-top:0.5rem;">
+                <button type="button" class="btn btn-xs btn-outline" data-hskk-speak="${escapeHtml(item.sampleAnswer)}" data-rate="0.9">Nghe bài mẫu</button>
+                <button type="button" class="btn btn-xs btn-jade-soft" data-hskk-ai-idx="${idx}">AI chấm khẩu ngữ chi tiết</button>
+              </div>
+              <div class="ai-tutor-slot hidden" id="hskk-ai-slot-${idx}"></div>
             </article>
           `;
         })
@@ -4132,26 +5841,13 @@
       if (Array.isArray(explicitSegs) && explicitSegs.length && explicitSegs.join('') === String(text || '')) {
         return explicitSegs
           .map((seg) =>
-            lookupDict.has(seg)
-              ? `<span class="lookup-word" role="button" tabindex="0" data-lookup-word="${escapeHtml(seg)}">${escapeHtml(seg)}</span>`
-              : escapeHtml(seg)
+            /[\u4e00-\u9fff]/.test(seg) && lookupDict.has(seg)
+              ? `<span class="hanzi-lookup-token lookup-word is-known" role="button" tabindex="0" data-lookup-hanzi="${escapeHtml(seg)}" lang="zh-Hans">${escapeHtml(seg)}</span>`
+              : renderTappableHanziHtml(seg, article.keyVocab)
           )
           .join('');
       }
-      const raw = String(text || '');
-      const words = Array.from(lookupDict.keys())
-        .filter((w) => w.length >= 1 && raw.includes(w) && (w.length >= 2 || (article.keyVocab || []).some((k) => k.hanzi === w)))
-        .sort((a, b) => b.length - a.length);
-      if (!words.length) return escapeHtml(raw);
-      const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'g');
-      return raw
-        .split(re)
-        .map((seg) =>
-          lookupDict.has(seg) && words.includes(seg)
-            ? `<span class="lookup-word" role="button" tabindex="0" data-lookup-word="${escapeHtml(seg)}">${escapeHtml(seg)}</span>`
-            : escapeHtml(seg)
-        )
-        .join('');
+      return renderTappableHanziHtml(text, article.keyVocab);
     };
 
     const paragraphsHtml = (article.paragraphs || [])
@@ -4482,7 +6178,7 @@
               (kp, idx) => `
               <div class="chat-phrase-row">
                 <div>
-                  <span class="hanzi" lang="zh-CN">${escapeHtml(kp.hanzi)}</span>
+                  <span class="hanzi" lang="zh-Hans">${escapeHtml(kp.hanzi)}</span>
                   <span class="pinyin-toggleable"> · ${escapeHtml(kp.pinyin || '')}</span>
                   <span class="meaning-toggleable"> — ${escapeHtml(kp.meaning || '')}</span>
                 </div>
@@ -4533,26 +6229,85 @@
     `;
   }
 
+  function mapLeveledSpeakingScenario(sc) {
+    if (!sc) return null;
+    const starterHz = sc.starterHz || '你好！我们开始练习吧。';
+    const starterPy = sc.starterPy || 'Nǐ hǎo! Wǒmen kāishǐ liànxí ba.';
+    const starterMn = sc.starterMn || 'Xin chào! Chúng ta cùng bắt đầu luyện tập nhé.';
+    const sampleReplyHz = sc.sampleReplyHz || '好的，我明白了。';
+    const sampleReplyPy = sc.sampleReplyPy || 'Hǎo de, wǒ míngbai le.';
+    return {
+      id: sc.id,
+      emoji: `HSK ${sc.level}`,
+      title: sc.title,
+      roleAi: 'Speaking Partner',
+      roleUser: 'Học viên',
+      demoOpener: {
+        hanzi: starterHz,
+        pinyin: starterPy,
+        meaning: starterMn,
+        suggestions: [
+          {
+            hanzi: sampleReplyHz,
+            pinyin: sampleReplyPy,
+            meaning: 'Câu trả lời mẫu theo đúng tình huống',
+          },
+        ],
+      },
+      demoReplies: [
+        {
+          hanzi: '说得很好！请再多说一句，练习完整表达。',
+          pinyin: 'Shuō de hěn hǎo! Qǐng zài duō shuō yí jù, liànxí wánzhěng biǎodá.',
+          meaning: 'Bạn nói rất tốt! Hãy nói thêm một câu nữa để luyện diễn đạt trọn vẹn nhé.',
+          suggestions: [
+            {
+              hanzi: sampleReplyHz,
+              pinyin: sampleReplyPy,
+              meaning: 'Mẫu tham khảo chuẩn HSK',
+            },
+          ],
+        },
+        {
+          hanzi: '不错！这个话题你掌握得很自然了，我们继续吧。',
+          pinyin: 'Búcuò! Zhège huàtí nǐ zhǎngwò de hěn zìrán le, wǒmen jìxù ba.',
+          meaning: 'Khá lắm! Bạn đã nắm chủ đề này rất tự nhiên rồi, tiếp tục nhé.',
+          suggestions: [],
+        },
+      ],
+    };
+  }
+
+  function getCombinedChatScenarios(level = state.activeLevel) {
+    const leveled = Array.isArray(AiSvc?.SPEAKING_SCENARIOS)
+      ? AiSvc.SPEAKING_SCENARIOS.filter((s) => Number(s.level) === Number(level)).map(mapLeveledSpeakingScenario)
+      : [];
+    return [...leveled, ...CHAT_SCENARIOS];
+  }
+
+  function findChatScenarioById(scenarioId, level = state.activeLevel) {
+    const combined = getCombinedChatScenarios(level);
+    const direct = combined.find((s) => s.id === scenarioId);
+    if (direct) return direct;
+    const anyLeveled = Array.isArray(AiSvc?.SPEAKING_SCENARIOS)
+      ? AiSvc.SPEAKING_SCENARIOS.find((s) => s.id === scenarioId)
+      : null;
+    if (anyLeveled) return mapLeveledSpeakingScenario(anyLeveled);
+    return combined[0] || CHAT_SCENARIOS[0];
+  }
+
   function renderChatPanel() {
     const session = getChatSession(state.activeLevel);
 
     // Scenario sidebar buttons (24 leveled scenarios R5.2)
     const scenEl = $('chat-scenario-list');
     if (scenEl) {
-      const leveledScenarios = Array.isArray(AiSvc?.SPEAKING_SCENARIOS)
-        ? AiSvc.SPEAKING_SCENARIOS.filter((s) => Number(s.level) === Number(state.activeLevel))
-        : [];
-      const combinedScenarios = [
-        ...leveledScenarios.map((sc) => ({
-          id: sc.id,
-          emoji: `HSK ${sc.level}`,
-          title: sc.title,
-          roleAi: 'Speaking Partner',
-          roleUser: 'Học viên',
-        })),
-        ...CHAT_SCENARIOS,
-      ];
-      const activeId = session.messages.length ? session.scenarioId : chatSelectedScenarioId;
+      const combinedScenarios = getCombinedChatScenarios(state.activeLevel);
+      const selectedValid = combinedScenarios.some((s) => s.id === chatSelectedScenarioId);
+      const activeId = selectedValid
+        ? chatSelectedScenarioId
+        : session.messages.length
+          ? session.scenarioId
+          : combinedScenarios[0]?.id || CHAT_SCENARIOS[0].id;
       scenEl.innerHTML = combinedScenarios
         .map(
           (sc) => `
@@ -4614,7 +6369,7 @@
                 <div class="chat-msg is-ai">
                   <div class="chat-bubble">
                     <div class="chat-msg-sender">${escapeHtml(session.roleAi || 'Gia sư AI')}</div>
-                    <div class="chat-hanzi" lang="zh-CN">${escapeHtml(m.hanzi)}</div>
+                    <div class="chat-hanzi" lang="zh-Hans">${renderTappableHanziHtml(m.hanzi)}</div>
                     ${m.pinyin ? `<div class="chat-pinyin pinyin-toggleable">${escapeHtml(m.pinyin)}</div>` : ''}
                     ${m.meaning ? `<div class="chat-meaning meaning-toggleable">${escapeHtml(m.meaning)}</div>` : ''}
                     <div class="chat-meta-row">
@@ -4637,7 +6392,7 @@
                   ${
                     fb.correction
                       ? `<div class="chat-feedback-correction">
-                          <span lang="zh-CN">${escapeHtml(fb.correction)}</span>
+                          <span lang="zh-Hans">${escapeHtml(fb.correction)}</span>
                           <button type="button" class="btn btn-outline btn-xs" data-chat-speak="${escapeHtml(fb.correction)}">${window.HSKIcons?.svg('volume', { size: 14 }) || ''} </button>
                         </div>`
                       : ''
@@ -4656,7 +6411,7 @@
               <div class="chat-msg is-user">
                 <div class="chat-bubble">
                   <div class="chat-msg-sender">Bạn (${escapeHtml(session.roleUser || 'Học viên')})</div>
-                  <div class="chat-hanzi" lang="zh-CN">${escapeHtml(m.text)}</div>
+                  <div class="chat-hanzi" lang="zh-Hans">${renderTappableHanziHtml(m.text)}</div>
                   <div class="chat-meta-row">
                     ${m.responseSec ? `<span class="chat-reflex-badge">${m.responseSec}s</span>` : ''}
                     <span>${formatMsgTime(m.ts)}</span>
@@ -4695,7 +6450,7 @@
           .map(
             (s, idx) => `
             <button type="button" class="chat-hint-chip" data-chat-hint-idx="${idx}">
-              <span class="chat-hint-hanzi" lang="zh-CN">${escapeHtml(s.hanzi)}</span>
+              <span class="chat-hint-hanzi" lang="zh-Hans">${escapeHtml(s.hanzi)}</span>
               ${s.pinyin ? `<span class="chat-hint-sub pinyin-toggleable">${escapeHtml(s.pinyin)}</span>` : ''}
               ${s.meaning ? `<span class="chat-hint-sub meaning-toggleable">${escapeHtml(s.meaning)}</span>` : ''}
             </button>`
@@ -4713,6 +6468,24 @@
     if ($('btn-chat-start')) $('btn-chat-start').disabled = chatLoading;
   }
 
+  function buildLocalChatOpener(scenario, customTopic) {
+    if (customTopic) {
+      return {
+        hanzi: `你好！我们来聊聊“${customTopic}”吧。你最近怎么样？`,
+        pinyin: 'Nǐ hǎo! Wǒmen lái liáoliao zhège huàtí ba. Nǐ zuìjìn zěnmeyàng?',
+        meaning: `Xin chào! Chúng ta cùng trò chuyện về "${customTopic}" nhé. Dạo này bạn thế nào?`,
+        suggestions: [
+          {
+            hanzi: '我最近很好，谢谢！我很想聊这个话题。',
+            pinyin: 'Wǒ zuìjìn hěn hǎo, xièxie! Wǒ hěn xiǎng liáo zhège huàtí.',
+            meaning: 'Dạo này mình rất khỏe, cảm ơn! Mình rất muốn nói về chủ đề này.',
+          },
+        ],
+      };
+    }
+    return scenario.demoOpener;
+  }
+
   async function startChatSession() {
     if (chatLoading) return;
     stopChatMic();
@@ -4721,8 +6494,7 @@
 
     const lvl = state.activeLevel;
     const customTopic = ($('chat-custom-topic')?.value || '').trim();
-    const scenario =
-      CHAT_SCENARIOS.find((s) => s.id === chatSelectedScenarioId) || CHAT_SCENARIOS[0];
+    const scenario = findChatScenarioById(chatSelectedScenarioId, lvl);
     const reflexLimit = Number($('chat-reflex-select')?.value ?? 30);
     const autoSpeak = Boolean($('chat-auto-speak')?.checked);
 
@@ -4741,20 +6513,7 @@
     chatHintsOpen = false;
 
     if (!hasAiCredentials()) {
-      const opener = customTopic
-        ? {
-            hanzi: `你好！我们来聊聊“${customTopic}”吧。你最近怎么样？`,
-            pinyin: 'Nǐ hǎo! Wǒmen lái liáoliao zhège huàtí ba. Nǐ zuìjìn zěnmeyàng?',
-            meaning: `Xin chào! Chúng ta cùng trò chuyện về "${customTopic}" nhé. Dạo này bạn thế nào?`,
-            suggestions: [
-              {
-                hanzi: '我最近很好，谢谢！我很想聊这个话题。',
-                pinyin: 'Wǒ zuìjìn hěn hǎo, xièxie! Wǒ hěn xiǎng liáo zhège huàtí.',
-                meaning: 'Dạo này mình rất khỏe, cảm ơn! Mình rất muốn nói về chủ đề này.',
-              },
-            ],
-          }
-        : scenario.demoOpener;
+      const opener = buildLocalChatOpener(scenario, customTopic);
 
       session.messages.push({
         role: 'ai',
@@ -4810,7 +6569,24 @@ Trả về JSON đúng cấu trúc sau:
       startChatReflexTimer();
       showToast('Hội thoại 1-1 với AI đã sẵn sàng!', 'success');
     } catch (err) {
-      showToast(err.message, 'error');
+      if (session.messages.length === 0) {
+        const opener = buildLocalChatOpener(scenario, customTopic);
+        session.isDemo = true;
+        session.messages.push({
+          role: 'ai',
+          hanzi: opener.hanzi,
+          pinyin: opener.pinyin,
+          meaning: opener.meaning,
+          suggestions: opener.suggestions || [],
+          ts: Date.now(),
+        });
+        saveState();
+        if (session.autoSpeak) speakChinese(opener.hanzi, chatSpeed);
+        startChatReflexTimer();
+        showToast(`${err.message} — Đã tự động chuyển sang hội thoại Demo Offline để bạn luyện tiếp.`, 'warning');
+      } else {
+        showToast(err.message, 'error');
+      }
     } finally {
       chatLoading = false;
       setButtonLoading(btn, false);
@@ -4859,8 +6635,7 @@ Trả về JSON đúng cấu trúc sau:
 
     // Offline Demo mode fallback
     if (!hasAiCredentials() || session.isDemo) {
-      const scenario =
-        CHAT_SCENARIOS.find((s) => s.id === session.scenarioId) || CHAT_SCENARIOS[0];
+      const scenario = findChatScenarioById(session.scenarioId, state.activeLevel);
       const userTurnCount = session.messages.filter((m) => m.role === 'user').length;
       const replies = scenario.demoReplies || [];
       const picked = replies[(userTurnCount - 1) % Math.max(1, replies.length)] || {
@@ -5049,7 +6824,7 @@ Trả về JSON đúng cấu trúc:
   ]
 }`;
 
-      const res = await callGeminiJSON({ prompt, useGrounding: false });
+      const res = await callGeminiJSON({ prompt, useGrounding: false, feature: 'chat_summary' });
       session.summary = {
         overallScore: Number(res.overallScore) || 80,
         fluency: Number(res.fluency) || 8,
@@ -5148,6 +6923,9 @@ Trả về JSON đúng cấu trúc:
     } catch (_) {}
 
     if (status === 400) {
+      if (/user location is not supported/i.test(apiMsg)) {
+        return 'Vùng máy chủ gọi Gemini API chưa được Google hỗ trợ (HTTP 400). Nếu bạn đang bật VPN (Hồng Kông/Trung Quốc), hãy tắt VPN hoặc thử lại sau.';
+      }
       return apiMsg
         ? `Yêu cầu Gemini API không hợp lệ (HTTP 400): ${apiMsg}`
         : 'Yêu cầu Gemini API không hợp lệ (HTTP 400).';
@@ -5593,7 +7371,7 @@ Trả về JSON dạng:
 
     setButtonLoading(btn, true, '⏳ Đang tạo đề AI...');
     try {
-      const res = await callGeminiJSON({ prompt, useGrounding: false });
+      const res = await callGeminiJSON({ prompt, useGrounding: false, feature: 'ai_mock_gen' });
       const items = Array.isArray(res.mockQuestions) ? res.mockQuestions : Array.isArray(res) ? res : [];
       if (!items.length) throw new Error('Gemini không trả về câu hỏi hợp lệ.');
       const bucket = ensureCustomBucket(lvl);
@@ -5647,7 +7425,7 @@ Trả về JSON:
 
     setButtonLoading(btn, true, '⏳ Đang tạo bản tin...');
     try {
-      const article = await callGeminiJSON({ prompt, useGrounding: apiConfig.useGrounding });
+      const article = await callGeminiJSON({ prompt, useGrounding: apiConfig.useGrounding, feature: 'ai_news' });
       if (!article || !article.title || !Array.isArray(article.paragraphs)) {
         throw new Error('Bản tin trả về thiếu nội dung.');
       }
@@ -5670,7 +7448,7 @@ Trả về JSON:
     }
   }
 
-  async function askAiTutorForItem({ itemType, item, slot, btn, feature, cacheId }) {
+  async function askAiTutorForItem({ itemType, item, slot, btn, feature, cacheId, cacheScope = 'global' }) {
     if (!item || !slot) return;
     const lvl = state.activeLevel || 1;
     const showReply = (reply, isOffline = false) => {
@@ -5687,13 +7465,15 @@ Trả về JSON:
       const prompt = AiSvc?.buildAiTutorPrompt
         ? AiSvc.buildAiTutorPrompt({ itemType, level: lvl, item })
         : `Giải thích ngắn gọn mục HSK ${lvl} (${itemType}): ${item.hanzi || item.title || item.prompt} (${item.meaning || ''})`;
+      const resolvedScope = cacheScope === 'user' ? 'user' : 'global';
+      const userHint = userSession?.user?.username || userSession?.user?.id || 'user';
       const cacheKey = AiSvc?.computeAiCacheKey && feature
-        ? AiSvc.computeAiCacheKey(feature, lvl, String(cacheId || item.id || item.hanzi || 'item'), 'global')
+        ? AiSvc.computeAiCacheKey(feature, lvl, String(cacheId || item.id || item.hanzi || 'item'), resolvedScope, userHint)
         : '';
       const reply = await callGeminiText(prompt, {
         feature: feature || 'ai_tutor_vocab',
         cacheKey,
-        cacheScope: cacheKey ? 'global' : '',
+        cacheScope: cacheKey ? resolvedScope : '',
       });
       showReply(reply, false);
     } catch (_) {
@@ -5739,7 +7519,8 @@ Trả về JSON:
       slot,
       btn,
       feature: 'ai_tutor_mock',
-      cacheId: q.id,
+      cacheId: `${q.id}:${String(evalRes.userDisplay || '').slice(0, 40)}`,
+      cacheScope: 'user',
     });
   }
 
@@ -5760,6 +7541,7 @@ Trả về JSON:
       btn,
       feature: 'ai_tutor_mock',
       cacheId: m.id,
+      cacheScope: 'user',
     });
   }
 
@@ -5849,7 +7631,9 @@ Trả về JSON:
     renderGrammarPanel();
     renderNewsPanel();
     renderMistakesNotebook();
+    renderMockLobbyMeta();
     renderMockScoreHistory();
+    renderHskkLobby();
     renderChatPanel();
     if (activeTab === 'writing') ensureWritingLoaded();
     PlatformUI?.renderAll();
@@ -6014,6 +7798,20 @@ Trả về JSON:
       $('panel-delete-account')?.classList.toggle('hidden');
     });
     $('btn-delete-account-submit')?.addEventListener('click', handleDeleteOwnAccount);
+    function updateThemeToggleButton(theme) {
+      const btn = $('btn-toggle-theme');
+      if (!btn) return;
+      const isDark = theme === 'dark';
+      const iconHtml =
+        globalThis.HSKIcons?.svg?.(isDark ? 'sun' : 'moon', 15) ||
+        (isDark
+          ? '<svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>'
+          : '<svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>');
+      btn.innerHTML = iconHtml;
+      btn.setAttribute('title', isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối');
+      btn.setAttribute('aria-label', isDark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối');
+    }
+
     $('btn-toggle-theme')?.addEventListener('click', () => {
       const isDark = document.documentElement.dataset.theme === 'dark';
       const next = isDark ? 'light' : 'dark';
@@ -6025,9 +7823,7 @@ Trả về JSON:
       try {
         localStorage.setItem(THEME_KEY, next);
       } catch (_) {}
-      if ($('btn-toggle-theme')) {
-        $('btn-toggle-theme').textContent = next === 'dark' ? '' : '';
-      }
+      updateThemeToggleButton(next);
       if (hwChars.length && hwChars[hwCharIndex] && $('hanzi-writer-target')) {
         loadWritingChar(hwChars[hwCharIndex]);
       }
@@ -6103,6 +7899,9 @@ Trả về JSON:
     $('toggle-simple-mode')?.addEventListener('change', (e) => {
       updateA11ySettings({ simpleMode: Boolean(e.target.checked) });
     });
+    $('toggle-tone-colors')?.addEventListener('change', (e) => {
+      updateA11ySettings({ toneColors: Boolean(e.target.checked) });
+    });
     $('select-age-group')?.addEventListener('change', (e) => {
       updateA11ySettings({ ageGroup: e.target.value });
     });
@@ -6112,7 +7911,7 @@ Trả về JSON:
       showOnboarding(true);
     });
 
-    // Onboarding 3-Step Flow
+    // Onboarding 3-Step Flow (1 -> 2 -> 3 preserving chosen path)
     $('btn-ob-open-login')?.addEventListener('click', () => exitGuestTrialToAuth('login'));
     $('btn-ob-skip')?.addEventListener('click', () => finishOnboarding({ startTarget: 'dashboard' }));
     $('onboarding-screen')?.addEventListener('click', (e) => {
@@ -6120,7 +7919,10 @@ Trả về JSON:
       if (ageBtn) {
         const age = ageBtn.dataset.obAge || 'beginner';
         const patch = { ageGroup: age };
-        if (age === 'student') {
+        if (age === 'beginner') {
+          patch.simpleMode = true;
+          patch.fontScale = 'normal';
+        } else if (age === 'student') {
           patch.simpleMode = true;
           patch.fontScale = 'large';
         } else if (age === 'senior_work') {
@@ -6135,12 +7937,26 @@ Trả về JSON:
       }
       const startBtn = e.target.closest('[data-ob-start]');
       if (startBtn) {
-        finishOnboarding({ startTarget: startBtn.dataset.obStart, level: 1 });
+        onboardingChoice = {
+          startTarget: startBtn.dataset.obStart || 'learn',
+          level: state.activeLevel || 1,
+        };
+        document.querySelectorAll('#ob-step-2 [data-ob-start], #ob-step-2 [data-ob-level]').forEach((b) => {
+          b.classList.remove('is-selected');
+        });
+        startBtn.classList.add('is-selected');
+        goOnboardingStep(3);
         return;
       }
       const lvlBtn = e.target.closest('[data-ob-level]');
       if (lvlBtn) {
-        finishOnboarding({ startTarget: 'learn', level: Number(lvlBtn.dataset.obLevel) || 1 });
+        const chosenLvl = Number(lvlBtn.dataset.obLevel) || 1;
+        onboardingChoice = { startTarget: 'learn', level: chosenLvl };
+        document.querySelectorAll('#ob-step-2 [data-ob-start], #ob-step-2 [data-ob-level]').forEach((b) => {
+          b.classList.remove('is-selected');
+        });
+        lvlBtn.classList.add('is-selected');
+        goOnboardingStep(3);
         return;
       }
       const fontBtn = e.target.closest('#ob-step-3 [data-font-scale]');
@@ -6156,7 +7972,7 @@ Trả về JSON:
     $('btn-ob-to-step3')?.addEventListener('click', () => goOnboardingStep(3));
     $('btn-ob-back-3')?.addEventListener('click', () => goOnboardingStep(2));
     $('btn-ob-finish')?.addEventListener('click', () =>
-      finishOnboarding({ startTarget: 'learn', level: state.activeLevel || 1 })
+      finishOnboarding(onboardingChoice || { startTarget: 'learn', level: state.activeLevel || 1 })
     );
 
     window.addEventListener('offline', () => {
@@ -6165,7 +7981,7 @@ Trả về JSON:
     window.addEventListener('online', () => {
       updateOfflineBanner();
       if (isUserLoggedIn()) {
-        DataLoader?.flushPendingSync?.(() => pushCloudProgress(true))?.then(() => updateOfflineBanner());
+        DataLoader?.flushPendingSync?.(() => syncCloudProgressSafely())?.then(() => updateOfflineBanner());
       }
     });
 
@@ -6206,6 +8022,7 @@ Trả về JSON:
       state.activeLevel = target;
       state.activeTopic = 'all';
       fcIndex = 0;
+      fcSessionRelearnIds = [];
       hwWord = null;
       selectedNewsId = null;
       if (activeExam) cancelMockExam();
@@ -6235,6 +8052,7 @@ Trả về JSON:
       if (!chip) return;
       state.activeTopic = chip.dataset.topic || 'all';
       fcIndex = 0;
+      fcSessionRelearnIds = [];
       saveState();
       renderDashboard();
       renderFlashcardView();
@@ -6256,9 +8074,107 @@ Trả về JSON:
     });
 
     // Flashcards
+    $('fc-practice-tabs')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-fc-view]');
+      if (!btn) return;
+      switchFlashcardPracticeView(btn.dataset.fcView);
+    });
+    $('fc-py-batch-size')?.addEventListener('change', (e) => {
+      fcPyBatchSize = Number(e.target.value) || 10;
+      buildPinyinDrillBatch(false);
+      renderPinyinDrillView(false);
+    });
+    $('fc-py-strict-tone')?.addEventListener('change', (e) => {
+      fcPyStrictTone = Boolean(e.target.checked);
+      renderPinyinDrillView(false);
+    });
+    $('btn-fc-py-shuffle')?.addEventListener('click', () => {
+      buildPinyinDrillBatch(true);
+      renderPinyinDrillView(false);
+      showToast('Đã đổi bộ từ luyện gõ Pinyin mới!', 'info');
+    });
+    $('btn-fc-py-reset')?.addEventListener('click', () => {
+      fcPyState = {};
+      fcPySrsSaved = false;
+      renderPinyinDrillView(false);
+    });
+    $('btn-fc-py-mark-srs')?.addEventListener('click', () => {
+      const correctVocabs = fcPyBatch.filter((v) => fcPyState[v.id]?.status === 'correct');
+      if (!correctVocabs.length) {
+        showToast('Hãy gõ đúng ít nhất 1 từ trước khi lưu vào SRS.', 'info');
+        return;
+      }
+      const now = Date.now();
+      let updated = 0;
+      correctVocabs.forEach((v) => {
+        if (state.srs[v.id]?.level !== 'mastered') {
+          state.srs[v.id] = Core.computeSrsRating(state.srs[v.id], 'mastered', now, 'reading');
+          updated += 1;
+        }
+      });
+      fcPySrsSaved = true;
+      recordStudyMetric({ cards: updated, minutes: 0 });
+      saveState();
+      renderDashboard();
+      renderFlashcardView(false);
+      renderPinyinDrillView(false);
+      PlatformUI?.renderAll();
+      showToast(`Đã lưu ${correctVocabs.length} từ gõ đúng vào lịch SRS!`, 'success');
+    });
+    $('fc-py-summary')?.addEventListener('click', (e) => {
+      if (e.target.closest('#btn-fc-py-summary-next')) {
+        buildPinyinDrillBatch(true);
+        renderPinyinDrillView(false);
+      }
+    });
+    $('fc-py-rows')?.addEventListener('input', (e) => {
+      const inp = e.target.closest('[data-py-input]');
+      if (!inp) return;
+      checkPinyinRowInput(inp.dataset.pyInput, inp.value, false);
+    });
+    $('fc-py-rows')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const inp = e.target.closest('[data-py-input]');
+      if (!inp) return;
+      e.preventDefault();
+      checkPinyinRowInput(inp.dataset.pyInput, inp.value, true);
+    });
+    $('fc-py-rows')?.addEventListener('click', (e) => {
+      const speakBtn = e.target.closest('[data-py-speak]');
+      if (speakBtn) {
+        speakChinese(speakBtn.dataset.pySpeak, fcSpeed);
+        return;
+      }
+      const hintBtn = e.target.closest('[data-py-hint]');
+      if (hintBtn) {
+        const id = hintBtn.dataset.pyHint;
+        if (!fcPyState[id]) fcPyState[id] = { status: 'pending', typed: '', hintShown: false };
+        fcPyState[id].hintShown = true;
+        renderPinyinDrillView(false);
+        return;
+      }
+      const revealBtn = e.target.closest('[data-py-reveal]');
+      if (revealBtn) {
+        const id = revealBtn.dataset.pyReveal;
+        const prevTyped = fcPyState[id]?.typed || '';
+        fcPyState[id] = { status: 'revealed', typed: prevTyped, hintShown: false };
+        renderPinyinDrillView(false);
+        return;
+      }
+      const writeBtn = e.target.closest('[data-py-write]');
+      if (writeBtn) {
+        const v = fcPyBatch.find((item) => item.id === writeBtn.dataset.pyWrite);
+        if (v) {
+          switchTab('writing');
+          loadWritingWord(v.hanzi, v);
+        }
+      }
+    });
+
     $('btn-add-custom-vocab')?.addEventListener('click', addCustomVocab);
     $('fc-mode-select')?.addEventListener('change', () => {
       fcIndex = 0;
+      fcSessionRelearnIds = [];
       renderFlashcardView();
     });
     $('fc-facet-select')?.addEventListener('change', () => {
@@ -6469,7 +8385,160 @@ Trả về JSON:
       }
     });
 
-    // Mock Test & Mistakes
+    // Mock Test & Mistakes & HSKK
+    $('mock-type-tabs')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mock-mode]');
+      if (!btn) return;
+      switchMockExamMode(btn.dataset.mockMode);
+    });
+    $('mock-level-bar')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mock-level]');
+      if (!btn) return;
+      const lvl = Number(btn.dataset.mockLevel);
+      if (lvl && bindLevelSwitcherRef) {
+        bindLevelSwitcherRef(lvl);
+      }
+    });
+    $('mock-hsk30-spec')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-jump-hskk]');
+      if (!btn) return;
+      activeHskkTier = btn.dataset.jumpHskk || 'so';
+      switchMockExamMode('hskk');
+    });
+    $('btn-mock-fetch-url')?.addEventListener('click', fetchMockExamFromUrl);
+    $('btn-mock-import-json')?.addEventListener('click', () => {
+      const txt = ($('mock-import-json')?.value || '').trim();
+      if (!txt) {
+        showToast('Hãy dán nội dung JSON đề thi trước khi thêm.', 'warning');
+        return;
+      }
+      handleImportMockObject(txt);
+    });
+    $('mock-import-file')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => handleImportMockObject(String(reader.result || ''));
+      reader.readAsText(file, 'utf8');
+      e.target.value = '';
+    });
+    $('btn-mock-download-template')?.addEventListener('click', () => {
+      const tpl = globalThis.HSKK_DATA?.SAMPLE_IMPORT_TEMPLATE;
+      if (!tpl) return;
+      const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'hsk30-mock-template.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    $('mock-imported-list')?.addEventListener('click', (e) => {
+      const pickBtn = e.target.closest('[data-pick-imported]');
+      if (pickBtn) {
+        if ($('mock-exam-select')) $('mock-exam-select').value = `imported:${pickBtn.dataset.pickImported}`;
+        showToast('Đã chọn đề vừa nhập! Bấm "Bắt đầu làm bài" để thi.', 'info');
+        return;
+      }
+      const delBtn = e.target.closest('[data-del-imported]');
+      if (delBtn) {
+        const id = delBtn.dataset.delImported;
+        const map = loadImportedExamsMap();
+        const key = String(state.activeLevel);
+        map[key] = (map[key] || []).filter((ex) => ex.id !== id);
+        saveImportedExamsMap(map);
+        renderMockLobbyMeta();
+        showToast('Đã xóa đề thi đã nhập.', 'info');
+      }
+    });
+
+    // HSKK Events
+    $('hskk-tier-bar')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-hskk-tier]');
+      if (!btn) return;
+      activeHskkTier = btn.dataset.hskkTier || 'so';
+      renderHskkLobby();
+    });
+    $('btn-start-hskk')?.addEventListener('click', () => startHskkExam());
+    $('btn-cancel-hskk')?.addEventListener('click', cancelHskkExam);
+    $('btn-submit-hskk')?.addEventListener('click', submitHskkExam);
+    $('btn-hskk-back-lobby')?.addEventListener('click', () => {
+      cleanupHskkRecordings(window.__lastHskkExamSnap);
+      showHskkView('lobby');
+    });
+    $('btn-hskk-retry')?.addEventListener('click', () => {
+      const prev = window.__lastHskkExamSnap;
+      if (prev) {
+        activeHskkTier = prev.tier.id;
+        const examIdx = prev.examIdx;
+        cleanupHskkRecordings(prev);
+        startHskkExam(examIdx);
+      } else {
+        showHskkView('lobby');
+      }
+    });
+    $('hskk-questions-container')?.addEventListener('click', (e) => {
+      const speakBtn = e.target.closest('[data-hskk-speak]');
+      if (speakBtn) {
+        speakChinese(speakBtn.dataset.hskkSpeak, Number(speakBtn.dataset.rate) || 1.0);
+        return;
+      }
+      const micBtn = e.target.closest('[data-hskk-mic]');
+      if (micBtn) {
+        startOrStopHskkMic(micBtn.dataset.hskkMic);
+      }
+    });
+    $('hskk-questions-container')?.addEventListener('input', (e) => {
+      const ta = e.target.closest('[data-hskk-text]');
+      if (!ta || !activeHskkExam) return;
+      const qId = ta.dataset.hskkText;
+      if (!activeHskkExam.responses[qId]) activeHskkExam.responses[qId] = { transcript: '', audioUrl: '' };
+      activeHskkExam.responses[qId].transcript = ta.value;
+      updateHskkHeader();
+    });
+    $('hskk-result-review')?.addEventListener('click', async (e) => {
+      const speakBtn = e.target.closest('[data-hskk-speak]');
+      if (speakBtn) {
+        speakChinese(speakBtn.dataset.hskkSpeak, Number(speakBtn.dataset.rate) || 1.0);
+        return;
+      }
+      const aiBtn = e.target.closest('[data-hskk-ai-idx]');
+      if (!aiBtn) return;
+      const idx = Number(aiBtn.dataset.hskkAiIdx);
+      const item = window.__lastHskkEval?.itemReviews?.[idx];
+      const tierTitle = window.__lastHskkExamSnap?.tier?.title || 'HSKK';
+      const slot = $(`hskk-ai-slot-${idx}`);
+      if (!item || !slot) return;
+      if (!hasAiCredentials()) {
+        showToast('Hãy đăng nhập hoặc cấu hình Gemini AI để dùng nhận xét chi tiết.', 'info');
+        return;
+      }
+      setButtonLoading(aiBtn, true, 'Đang chấm...');
+      slot.classList.remove('hidden');
+      slot.textContent = 'AI đang phân tích bài nói của bạn...';
+      try {
+        const prompt = `Bạn là giám khảo ${tierTitle}. Hãy nhận xét câu trả lời khẩu ngữ sau của thí sinh:
+- Đề bài / Câu mẫu: ${item.promptText}
+- Bài nói thí sinh: ${item.userText || '(Thí sinh đã ghi âm nhưng không có bản chép chữ)'}
+- Câu mẫu tham khảo: ${item.sampleAnswer}
+Hãy trả về JSON: {"score100": 80, "strength": "Điểm tốt bằng tiếng Việt", "fix": "Lỗi ngữ pháp/từ vựng cần sửa và gợi ý nói hay hơn", "betterAnswer": "1 câu tiếng Trung mẫu nâng cấp tự nhiên"}.`;
+        const res = await callGeminiJSON({ prompt, useGrounding: false, feature: 'ai_speaking' });
+        slot.innerHTML = `
+          <div class="ai-tutor-card">
+            <div class="ai-tutor-head"><strong>Nhận xét giám khảo ${escapeHtml(tierTitle)} (${Number(res?.score100) || item.pct}/100)</strong></div>
+            <p class="ai-tutor-line"><strong>Điểm tốt:</strong> ${escapeHtml(res?.strength || '')}</p>
+            <p class="ai-tutor-line"><strong>Cần cải thiện:</strong> ${escapeHtml(res?.fix || '')}</p>
+            ${res?.betterAnswer ? `<p class="ai-tutor-line"><strong>Mẫu nói tự nhiên hơn:</strong> <span class="hanzi" lang="zh-Hans">${escapeHtml(res.betterAnswer)}</span></p>` : ''}
+          </div>`;
+      } catch (err) {
+        slot.textContent = `Không thể gọi AI lúc này (${err.message}).`;
+      } finally {
+        setButtonLoading(aiBtn, false);
+      }
+    });
+
     $('btn-start-mock')?.addEventListener('click', startMockExam);
     $('btn-ai-gen-mock')?.addEventListener('click', handleAiGenMock);
     $('btn-open-mistakes')?.addEventListener('click', () => {
@@ -6486,6 +8555,14 @@ Trả về JSON:
     $('btn-back-lobby')?.addEventListener('click', () => showMockView('lobby'));
     $('btn-submit-exam')?.addEventListener('click', submitMockExam);
     $('btn-cancel-exam')?.addEventListener('click', cancelMockExam);
+    $('exam-question-nav')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-jump-qid]');
+      if (!btn) return;
+      const target = $('exam-questions-container')?.querySelector(
+        `.exam-question-card[data-qid="${CSS.escape ? CSS.escape(btn.dataset.jumpQid) : btn.dataset.jumpQid}"]`
+      );
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
 
     $('exam-questions-container')?.addEventListener('click', (e) => {
       if (!activeExam) return;
@@ -6507,6 +8584,7 @@ Trả về JSON:
           b.classList.toggle('selected', Number(b.dataset.optIdx) === oIdx);
         });
         updateExamHeader();
+        saveActiveExamDraft();
         return;
       }
 
@@ -6519,6 +8597,7 @@ Trả về JSON:
           activeExam.answers[qId].push(wIdx);
           refreshWordOrderCard(qId);
           updateExamHeader();
+          saveActiveExamDraft();
         }
         return;
       }
@@ -6531,6 +8610,7 @@ Trả về JSON:
           activeExam.answers[qId].splice(pos, 1);
           refreshWordOrderCard(qId);
           updateExamHeader();
+          saveActiveExamDraft();
         }
         return;
       }
@@ -6541,7 +8621,12 @@ Trả về JSON:
         activeExam.answers[qId] = [];
         refreshWordOrderCard(qId);
         updateExamHeader();
+        saveActiveExamDraft();
       }
+    });
+
+    window.addEventListener('beforeunload', () => {
+      if (activeExam) saveActiveExamDraft();
     });
 
     $('exam-questions-container')?.addEventListener('input', (e) => {
@@ -6549,6 +8634,7 @@ Trả về JSON:
       if (!ta || !activeExam) return;
       const qId = ta.dataset.essayQid;
       activeExam.answers[qId] = ta.value;
+      saveActiveExamDraft();
       const q = activeExam.questions.find((item) => item.id === qId);
       const kwRow = $(`kw-row-${qId}`);
       if (q && kwRow && Array.isArray(q.keywords)) {
@@ -6694,7 +8780,7 @@ Trả về JSON:
           pop.innerHTML = `
             <div class="lookup-pop-head">
               <div>
-                <strong class="hanzi" lang="zh-CN">${escapeHtml(entry.hanzi)}</strong>
+                <strong class="hanzi" lang="zh-Hans">${escapeHtml(entry.hanzi)}</strong>
                 ${entry.pinyin ? ` <span class="muted-meta">${escapeHtml(entry.pinyin)}</span>` : ''}
               </div>
               <button type="button" class="btn-icon" data-lookup-close="1" aria-label="Đóng">✕</button>
@@ -6916,6 +9002,100 @@ Trả về JSON:
         saveChatPhraseToFlashcard(Number(saveBtn.dataset.chatSavePhrase));
       }
     });
+
+    // Global Tap-to-Lookup Popover + Radical Same-Family Quick Open
+    document.addEventListener('click', (e) => {
+      const tokenEl = e.target.closest('.hanzi-lookup-token, [data-lookup-hanzi]');
+      if (tokenEl && !e.target.closest('#hanzi-lookup-popover')) {
+        const word = tokenEl.dataset.lookupHanzi || tokenEl.textContent?.trim();
+        let customEntry = null;
+        if (activeTab === 'news') {
+          const data = getLevelData(state.activeLevel);
+          const article = data.news.find((n) => n.id === selectedNewsId);
+          customEntry = (article?.keyVocab || []).find((k) => k.hanzi === word) || null;
+        }
+        openHanziLookupPopover(word, tokenEl, customEntry);
+        return;
+      }
+
+      const sameRadBtn = e.target.closest('.same-radical-pill[data-same-radical-word]');
+      if (sameRadBtn) {
+        const targetWord = sameRadBtn.dataset.sameRadicalWord;
+        const vocabPool = lookupDictIndex?.allVocab?.length
+          ? lookupDictIndex.allVocab
+          : getLevelData(state.activeLevel).vocab || [];
+        const matched = vocabPool.find((v) => v.hanzi === targetWord) || null;
+        if (sameRadBtn.closest('#panel-writing')) {
+          loadWritingWord(targetWord, matched);
+        } else {
+          openHanziLookupPopover(targetWord, sameRadBtn, matched);
+        }
+        return;
+      }
+
+      const pop = $('hanzi-lookup-popover');
+      if (!pop || pop.classList.contains('hidden')) return;
+
+      if (e.target.closest('[data-pop-close]')) {
+        closeHanziLookupPopover();
+        return;
+      }
+
+      const addSrsBtn = e.target.closest('[data-pop-add-srs]');
+      if (addSrsBtn) {
+        const targetHanzi = addSrsBtn.dataset.popAddSrs;
+        const info = HanziLookup ? HanziLookup.lookupWord(targetHanzi, lookupDictIndex) : null;
+        const entry = info?.entry || { id: `lookup:${targetHanzi}`, hanzi: targetHanzi, pinyin: '', meaning: '' };
+        const srsId = entry.id || `lookup:${targetHanzi}`;
+        if (!entry.id) {
+          addQuickVocab({ hanzi: targetHanzi, pinyin: entry.pinyin || '', meaning: entry.meaning || 'Từ đã tra nhanh' });
+        }
+        state.srs[srsId] = state.srs[srsId] || {
+          level: 'vague',
+          intervalDays: 1,
+          nextReview: Date.now(),
+          lapses: 0,
+          lastRated: Date.now(),
+          easeFactor: 2.5,
+          reviewsCount: 1,
+          lastFacet: 'meaning',
+        };
+        saveState();
+        renderDashboard();
+        addSrsBtn.textContent = '✓ Đã có trong SRS';
+        addSrsBtn.disabled = true;
+        addSrsBtn.classList.remove('btn-jade-soft');
+        addSrsBtn.classList.add('btn-outline');
+        showToast(`Đã thêm "${targetHanzi}" vào hàng đợi ôn SRS!`, 'success');
+        return;
+      }
+
+      const writeBtn = e.target.closest('[data-pop-write]');
+      if (writeBtn) {
+        const targetHanzi = writeBtn.dataset.popWrite;
+        const info = HanziLookup ? HanziLookup.lookupWord(targetHanzi, lookupDictIndex) : null;
+        closeHanziLookupPopover();
+        switchTab('writing');
+        loadWritingWord(targetHanzi, info?.entry || null);
+        return;
+      }
+
+      if (!e.target.closest('#hanzi-lookup-popover')) {
+        closeHanziLookupPopover();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeHanziLookupPopover();
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.hanzi-lookup-token, [data-lookup-hanzi]')) {
+        e.preventDefault();
+        const word = e.target.dataset.lookupHanzi || e.target.textContent?.trim();
+        openHanziLookupPopover(word, e.target);
+      }
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -6929,9 +9109,14 @@ Trả về JSON:
     if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
       return;
     }
-    window.addEventListener('load', () => {
+    const doRegister = () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
-    });
+    };
+    if (document.readyState === 'complete') {
+      doRegister();
+    } else {
+      window.addEventListener('load', doRegister, { once: true });
+    }
   }
 
   function detectMobilePlatform() {
@@ -7142,11 +9327,19 @@ Trả về JSON:
           themeMeta.setAttribute('content', savedTheme === 'dark' ? '#0b1120' : '#dc2626');
         }
         if ($('btn-toggle-theme')) {
-          $('btn-toggle-theme').textContent = savedTheme === 'dark' ? '' : '';
+          const isDark = savedTheme === 'dark';
+          $('btn-toggle-theme').innerHTML =
+            globalThis.HSKIcons?.svg?.(isDark ? 'sun' : 'moon', 15) ||
+            (isDark
+              ? '<svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>'
+              : '<svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>');
+          $('btn-toggle-theme').setAttribute('title', isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối');
+          $('btn-toggle-theme').setAttribute('aria-label', isDark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối');
         }
       }
     } catch (_) {}
 
+    await hydrateUserStorageFromIdb();
     // Apply Accessibility & Gate immediately before async fetch to prevent FOUC
     applyAccessibilityUI(false);
     if (adminSession && adminSession.token && Number(adminSession.expiresAt) > Date.now()) {
@@ -7174,6 +9367,10 @@ Trả về JSON:
       renderAll: () => renderAll(),
       renderDashboard: () => renderDashboard(),
       switchTab: (tab) => switchTab(tab),
+      openWritingWord: (hanzi, vocab) => {
+        switchTab('writing');
+        loadWritingWord(hanzi, vocab || null);
+      },
       speakChinese: (txt, rate, opts) => speakChinese(txt, rate, opts),
       playStaticAudio: (url, opts) => speechController.playStaticAudio(url, opts),
       speakSandhiContrast: (spec, opts) => speechController.speakSandhiContrast(spec, opts),
@@ -7189,6 +9386,7 @@ Trả về JSON:
       isAdmin: () => isAdmin(),
       getAdminToken: () => adminSession?.token || '',
       escapeHtml: (s) => escapeHtml(s),
+      formatTonePinyin: (py) => renderTonePinyinHtml(py),
       recordStudyMetric: (delta) => recordStudyMetric(delta),
       recordMistake: (entry) => recordMistakeEntry(entry),
       reloadCms: () => loadPublishedCmsContent(),
