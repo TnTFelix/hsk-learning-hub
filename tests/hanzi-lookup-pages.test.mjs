@@ -95,11 +95,11 @@ describe('Tap-to-Lookup, Radical Decomposition & Cloudflare Pages Readiness', ()
     assert.ok(manifest.icons.every((ic) => !ic.src.startsWith('/')));
 
     // UI + SW wiring
-    assert.ok(htmlSrc.includes('core/hanzi-lookup.js?v=22'));
+    assert.match(htmlSrc, /core\/hanzi-lookup\.js\?v=\d+/);
     assert.ok(htmlSrc.includes('id="hanzi-lookup-popover"'));
     assert.ok(htmlSrc.includes('id="hw-radical-card"'));
     assert.ok(htmlSrc.includes('id="fc-radical-breakdown"'));
-    assert.ok(swSrc.includes('./core/hanzi-lookup.js?v=22'));
+    assert.match(swSrc, /\.\/core\/hanzi-lookup\.js\?v=\d+/);
     assert.ok(appSrc.includes('openHanziLookupPopover'));
     assert.ok(appSrc.includes('renderRadicalBreakdownHtml'));
     assert.ok(cssSrc.includes('.hanzi-lookup-popover'));

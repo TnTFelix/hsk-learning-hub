@@ -125,6 +125,31 @@
     let audioCtx = null;
     let gainNode = null;
     let mediaSourceWired = false;
+    let studioAudioMap = new Map();
+    let studioAudioBaseUrl = '';
+
+    function normalizeStudioKey(text) {
+      return extractChineseForSpeech(text).replace(/\s+/g, ' ').trim();
+    }
+
+    function setStudioAudioMap(entriesMap, baseUrl = '') {
+      studioAudioMap = new Map();
+      studioAudioBaseUrl = String(baseUrl || '').trim().replace(/\/+$/, '');
+      if (!entriesMap || typeof entriesMap !== 'object') return;
+      Object.entries(entriesMap).forEach(([k, relKey]) => {
+        const norm = normalizeStudioKey(k);
+        const rel = String(relKey || '').trim().replace(/^\/+/, '');
+        if (norm && rel) studioAudioMap.set(norm, rel);
+      });
+    }
+
+    function resolveStudioAudioUrl(text) {
+      if (!studioAudioMap.size || !studioAudioBaseUrl) return '';
+      const norm = normalizeStudioKey(text);
+      const rel = norm ? studioAudioMap.get(norm) : '';
+      if (!rel) return '';
+      return `${studioAudioBaseUrl}/${rel}`;
+    }
 
     const getWindowObj = () => ('window' in env ? env.window : root);
     const getNavigatorObj = () =>
@@ -317,6 +342,28 @@
         stopSpeaking();
       }
 
+      if (!opts._skipStudioAudio && getAudioCtor()) {
+        const studioUrl = resolveStudioAudioUrl(clean);
+        if (studioUrl) {
+          playStaticAudio(studioUrl, {
+            rate,
+            gainBoost: 1.55,
+            suppressToast: true,
+            _keepSequence: true,
+            onStart: onStartCb,
+            onEnd: onEndCb,
+            onError: () => {
+              speakChinese(clean, rate, {
+                ...opts,
+                _skipStudioAudio: true,
+                _keepSequence: true,
+              });
+            },
+          });
+          return;
+        }
+      }
+
       const navObj = getNavigatorObj();
       const winObj = getWindowObj();
       const UtteranceCtor = getUtteranceCtor();
@@ -440,7 +487,7 @@
           speakChinese(fallbackText, rate, { onStart, onEnd, onError: onErrorCb, _keepSequence: true });
         } else {
           if (onErrorCb) onErrorCb(new Error('Static audio failed'));
-          onError('Không thể phát tệp âm thanh Pinyin lúc này.');
+          if (!opts.suppressToast) onError('Không thể phát tệp âm thanh Pinyin lúc này.');
         }
       };
 
@@ -760,6 +807,8 @@
       speakSandhiContrast,
       stopSpeaking,
       playAudioTtsFallback,
+      setStudioAudioMap,
+      resolveStudioAudioUrl,
     };
   }
 

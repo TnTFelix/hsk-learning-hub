@@ -4,5 +4,7 @@
 worker/.wrangler/
 worker/.cloudflare/
 node_modules/
+pages-dist/
+assets/audio/r2-stage/
 .DS_Store
 Thumbs.db

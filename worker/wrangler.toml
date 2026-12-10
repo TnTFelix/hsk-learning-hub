@@ -10,3 +10,8 @@ binding = "DB"
 database_name = "hsk-users-db"
 database_id = "83a41faf-e10c-4cb3-854b-efed6ee59569"
 migrations_dir = "migrations"
+
+# Uncomment sau khi bat R2 trong Cloudflare Dashboard (hoac chay .\scripts\upload-r2-audio.ps1):
+# [[r2_buckets]]
+# binding = "AUDIO_BUCKET"
+# bucket_name = "hsk-hub-audio"

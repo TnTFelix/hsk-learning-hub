@@ -9398,6 +9398,14 @@ Hãy trả về JSON: {"score100": 80, "strength": "Điểm tốt bằng tiếng
     switchTab('dashboard');
     showMockView('lobby');
     updateOfflineBanner();
+    fetch('data/hsk1-audio-manifest.json', { cache: 'no-cache' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m) => {
+        if (m?.entries && typeof speechController.setStudioAudioMap === 'function') {
+          speechController.setStudioAudioMap(m.entries, 'assets/audio');
+        }
+      })
+      .catch(() => {});
     loadPublishedCmsContent();
     loadPublishedKnowledgeContent();
     verifyStoredAdminSession();

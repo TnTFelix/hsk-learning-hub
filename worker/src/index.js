@@ -124,10 +124,10 @@ function isOriginAllowed(origin, env) {
 
 function buildCorsHeaders(origin, allowed) {
   const headers = {
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Scope, X-AI-Feature, X-AI-Cache-Key, X-AI-Cache-Scope',
+    'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range, X-Admin-Scope, X-AI-Feature, X-AI-Cache-Key, X-AI-Cache-Scope',
     'Access-Control-Expose-Headers':
-      'X-AI-Quota-Remaining, X-AI-Quota-Limit, X-AI-Quota-Used, X-AI-Quota-Exceeded, X-AI-Cache, X-AI-Cache-Scope',
+      'Accept-Ranges, Content-Range, Content-Length, X-AI-Quota-Remaining, X-AI-Quota-Limit, X-AI-Quota-Used, X-AI-Quota-Exceeded, X-AI-Cache, X-AI-Cache-Scope',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -576,11 +576,105 @@ export default {
           adminConfigured: Boolean(env?.ADMIN_PASSWORD && String(env.ADMIN_PASSWORD).trim()),
           authSecretConfigured: Boolean(env?.AUTH_SECRET && String(env.AUTH_SECRET).trim()),
           dbConfigured: Boolean(env?.DB),
+          r2AudioConfigured: Boolean(env?.AUDIO_BUCKET),
           allowedModels: Array.from(ALLOWED_MODELS),
         },
         200,
         corsHeaders
       );
+    }
+
+    if (url.pathname.startsWith('/audio/')) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return jsonResponse({ error: { message: 'Method not allowed' } }, 405, corsHeaders);
+      }
+      let key = '';
+      try {
+        key = decodeURIComponent(url.pathname.slice('/audio/'.length)).replace(/^\/+/, '');
+      } catch (_) {
+        return jsonResponse({ error: { message: 'Invalid audio key' } }, 400, corsHeaders);
+      }
+      if (!key || key.includes('..') || !/^[a-z0-9/_-]+\.mp3$/i.test(key)) {
+        return jsonResponse({ error: { message: 'Invalid audio path' } }, 400, corsHeaders);
+      }
+      if (!env?.AUDIO_BUCKET) {
+        return jsonResponse(
+          { ok: false, error: { message: 'R2 bucket hsk-hub-audio chưa được bật/gắn vào Worker.' } },
+          503,
+          corsHeaders
+        );
+      }
+
+      const baseHeaders = {
+        'Content-Type': 'audio/mpeg',
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        ...corsHeaders,
+      };
+
+      if (request.method === 'HEAD') {
+        const headObj = await env.AUDIO_BUCKET.head(key);
+        if (!headObj) {
+          return jsonResponse({ error: { message: 'Audio not found' } }, 404, corsHeaders);
+        }
+        if (headObj.httpEtag) baseHeaders.ETag = headObj.httpEtag;
+        baseHeaders['Content-Length'] = String(headObj.size);
+        return new Response(null, { status: 200, headers: baseHeaders });
+      }
+
+      const rangeHeader = request.headers.get('Range');
+      if (rangeHeader) {
+        const rangeMatch = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+        if (!rangeMatch) {
+          return new Response(null, { status: 416, headers: baseHeaders });
+        }
+        const headObj = await env.AUDIO_BUCKET.head(key);
+        if (!headObj) {
+          return jsonResponse({ error: { message: 'Audio not found' } }, 404, corsHeaders);
+        }
+        const totalSize = Number(headObj.size) || 0;
+        let start = rangeMatch[1] ? Number(rangeMatch[1]) : NaN;
+        let end = rangeMatch[2] ? Number(rangeMatch[2]) : NaN;
+
+        if (Number.isNaN(start) && !Number.isNaN(end)) {
+          const suffixLen = Math.min(totalSize, Math.max(0, end));
+          start = Math.max(0, totalSize - suffixLen);
+          end = totalSize - 1;
+        } else {
+          if (Number.isNaN(start)) start = 0;
+          if (Number.isNaN(end) || end >= totalSize) end = totalSize - 1;
+        }
+
+        if (totalSize <= 0 || start < 0 || start >= totalSize || end < start) {
+          return new Response(null, {
+            status: 416,
+            headers: { ...baseHeaders, 'Content-Range': `bytes */${totalSize}` },
+          });
+        }
+
+        const length = end - start + 1;
+        const obj = await env.AUDIO_BUCKET.get(key, { range: { offset: start, length } });
+        if (!obj) {
+          return jsonResponse({ error: { message: 'Audio not found' } }, 404, corsHeaders);
+        }
+        if (obj.httpEtag) baseHeaders.ETag = obj.httpEtag;
+        return new Response(obj.body, {
+          status: 206,
+          headers: {
+            ...baseHeaders,
+            'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+            'Content-Length': String(length),
+          },
+        });
+      }
+
+      const obj = await env.AUDIO_BUCKET.get(key);
+      if (!obj) {
+        return jsonResponse({ error: { message: 'Audio not found' } }, 404, corsHeaders);
+      }
+      if (obj.httpEtag) baseHeaders.ETag = obj.httpEtag;
+      baseHeaders['Content-Length'] = String(obj.size);
+      return new Response(obj.body, { status: 200, headers: baseHeaders });
     }
 
     if (url.pathname === '/tts') {

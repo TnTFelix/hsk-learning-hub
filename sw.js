@@ -1,22 +1,22 @@
 /* Service Worker for HSK Learning & Practice Hub (R6 Network-First Shell + Bounded Media Caches) */
-const CACHE_NAME = 'hsk-hub-shell-v22';
+const CACHE_NAME = 'hsk-hub-shell-v24';
 const AUDIO_CACHE_NAME = 'hsk-audio-v1';
 const STROKES_CACHE_NAME = 'hsk-hanzi-strokes-v1';
 const MAX_STROKE_ENTRIES = 600;
 const CORE_ASSETS = [
   './',
   './index.html',
-  './style.css?v=22',
-  './core/data-loader.js?v=22',
-  './core/srs-engine.js?v=22',
-  './core/curriculum-engine.js?v=22',
-  './core/hanzi-lookup.js?v=22',
-  './data/hskk-data.js?v=22',
-  './core/ui-icons.js?v=22',
-  './services/audio-service.js?v=22',
-  './services/ai-service.js?v=22',
-  './modules/platform-ui.js?v=22',
-  './app.js?v=22',
+  './style.css?v=24',
+  './core/data-loader.js?v=24',
+  './core/srs-engine.js?v=24',
+  './core/curriculum-engine.js?v=24',
+  './core/hanzi-lookup.js?v=24',
+  './data/hskk-data.js?v=24',
+  './core/ui-icons.js?v=24',
+  './services/audio-service.js?v=24',
+  './services/ai-service.js?v=24',
+  './modules/platform-ui.js?v=24',
+  './app.js?v=24',
   './data/hsk-meta.json',
   './manifest.webmanifest',
   './icons/icon-192.png',
