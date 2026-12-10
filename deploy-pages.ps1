@@ -76,8 +76,12 @@ try {
   Get-ChildItem $DistDir -Recurse -Filter '*.bak' -File | Remove-Item -Force
 
   $Files = Get-ChildItem $DistDir -Recurse -File
+  if ($Files.Count -ge 20000) {
+    throw "Vuot gioi han 20.000 tep cua Cloudflare Pages ($($Files.Count) tep)."
+  }
+  $AudioMp3Count = ($Files | Where-Object { $_.FullName -like '*\assets\audio\*' -and $_.Extension -eq '.mp3' }).Count
   $TotalMb = [math]::Round((($Files | Measure-Object -Property Length -Sum).Sum / 1MB), 2)
-  Write-Host "Da dong goi $DistDir ($($Files.Count) tep, $TotalMb MB, shell v$CurVer)" -ForegroundColor Green
+  Write-Host "Da dong goi $DistDir ($($Files.Count) tep, trong do $AudioMp3Count MP3 audio, $TotalMb MB, shell v$CurVer)" -ForegroundColor Green
 
   if ($DryRun) {
     Write-Host 'Che do -DryRun: bo qua buoc upload len Cloudflare Pages.' -ForegroundColor Yellow

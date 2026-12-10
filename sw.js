@@ -1,22 +1,23 @@
 /* Service Worker for HSK Learning & Practice Hub (R6 Network-First Shell + Bounded Media Caches) */
-const CACHE_NAME = 'hsk-hub-shell-v24';
+const CACHE_NAME = 'hsk-hub-shell-v25';
 const AUDIO_CACHE_NAME = 'hsk-audio-v1';
 const STROKES_CACHE_NAME = 'hsk-hanzi-strokes-v1';
 const MAX_STROKE_ENTRIES = 600;
+const MAX_AUDIO_ENTRIES = 500;
 const CORE_ASSETS = [
   './',
   './index.html',
-  './style.css?v=24',
-  './core/data-loader.js?v=24',
-  './core/srs-engine.js?v=24',
-  './core/curriculum-engine.js?v=24',
-  './core/hanzi-lookup.js?v=24',
-  './data/hskk-data.js?v=24',
-  './core/ui-icons.js?v=24',
-  './services/audio-service.js?v=24',
-  './services/ai-service.js?v=24',
-  './modules/platform-ui.js?v=24',
-  './app.js?v=24',
+  './style.css?v=25',
+  './core/data-loader.js?v=25',
+  './core/srs-engine.js?v=25',
+  './core/curriculum-engine.js?v=25',
+  './core/hanzi-lookup.js?v=25',
+  './data/hskk-data.js?v=25',
+  './core/ui-icons.js?v=25',
+  './services/audio-service.js?v=25',
+  './services/ai-service.js?v=25',
+  './modules/platform-ui.js?v=25',
+  './app.js?v=25',
   './data/hsk-meta.json',
   './manifest.webmanifest',
   './icons/icon-192.png',
@@ -102,7 +103,10 @@ self.addEventListener('fetch', (event) => {
         try {
           const res = await fetch(request);
           if (res && res.status === 200) {
-            cache.put(request, res.clone()).catch(() => undefined);
+            cache
+              .put(request, res.clone())
+              .then(() => trimCacheLru(AUDIO_CACHE_NAME, MAX_AUDIO_ENTRIES))
+              .catch(() => undefined);
           }
           return res;
         } catch (_) {

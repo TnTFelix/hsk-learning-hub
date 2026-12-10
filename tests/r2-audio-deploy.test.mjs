@@ -123,4 +123,41 @@ describe('R2 Native Audio Proxy, Edge-TTS Manifest & deploy-pages.ps1', () => {
       assert.ok(fs.statSync(full).size > 500, `Empty MP3 file: ${rel}`);
     }
   });
+
+  it('provides full HSK 1-6 Edge-TTS audio manifest, app integration, and bounded SW runtime caching', () => {
+    const manifestPath = path.join(ROOT_DIR, 'data/hsk-audio-manifest.json');
+    assert.ok(fs.existsSync(manifestPath), 'Missing data/hsk-audio-manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.deepEqual(manifest.levels, [1, 2, 3, 4, 5, 6]);
+    assert.ok(manifest.vocabCount >= 5456);
+    assert.ok(manifest.listeningCount >= 117);
+    assert.ok(manifest.count >= 5400);
+    assert.equal(manifest.voices.female, 'zh-CN-XiaoxiaoNeural');
+    assert.equal(manifest.voices.male, 'zh-CN-YunxiNeural');
+
+    const entries = Object.values(manifest.entries || {});
+    for (const lvl of [1, 2, 3, 4, 5, 6]) {
+      const lvlCounts = manifest.countsByLevel?.[`hsk${lvl}`];
+      assert.ok(lvlCounts, `Missing countsByLevel.hsk${lvl}`);
+      assert.equal(lvlCounts.vocabReady, lvlCounts.vocab, `Incomplete vocab audio for HSK ${lvl}`);
+      assert.equal(lvlCounts.listeningReady, lvlCounts.listening, `Incomplete listening audio for HSK ${lvl}`);
+
+      const levelSamples = entries.filter((rel) => rel.startsWith(`hsk${lvl}/`)).slice(0, 10);
+      assert.ok(levelSamples.length >= 10, `Expected at least 10 entries for hsk${lvl}`);
+      for (const rel of levelSamples) {
+        const full = path.join(ROOT_DIR, 'assets/audio', rel);
+        assert.ok(fs.existsSync(full), `Missing studio MP3 file: ${rel}`);
+        assert.ok(fs.statSync(full).size > 500, `Empty MP3 file: ${rel}`);
+      }
+    }
+
+    const appJs = fs.readFileSync(path.join(ROOT_DIR, 'app.js'), 'utf8');
+    assert.ok(appJs.includes('data/hsk-audio-manifest.json'));
+
+    const swJs = fs.readFileSync(path.join(ROOT_DIR, 'sw.js'), 'utf8');
+    assert.ok(swJs.includes('MAX_AUDIO_ENTRIES'));
+    assert.ok(swJs.includes('trimCacheLru(AUDIO_CACHE_NAME, MAX_AUDIO_ENTRIES)'));
+    const coreMatch = swJs.match(/CORE_ASSETS\s*=\s*\[([\s\S]*?)\]/);
+    assert.ok(coreMatch && !coreMatch[1].includes('assets/audio'));
+  });
 });
